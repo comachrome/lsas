@@ -5,7 +5,9 @@ using System.Reflection;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using LightSteamAccountSwitcher.Core;
 using LightSteamAccountSwitcher.Core.Services;
+using LightSteamAccountSwitcher.Services;
 using LightSteamAccountSwitcher.Steam;
 using LightSteamAccountSwitcher.Windows;
 
@@ -13,7 +15,15 @@ namespace LightSteamAccountSwitcher.ViewModels;
 
 public partial class MainWindowViewModel : ObservableObject
 {
-    private readonly SteamService _steamService = new();
+    private readonly ISteamService _steamService;
+    private readonly IDialogService _dialogService;
+    private readonly IUpdateService _updateService;
+    private readonly ISteamRegistryHelper _registryHelper;
+    private readonly IAppDataService _appDataService;
+    private readonly IIconHelper _iconHelper;
+    private readonly IShortcutHelper _shortcutHelper;
+    private readonly ISettingsService _settingsService;
+    private readonly IImageCache _imageCache;
 
     [ObservableProperty]
     private ObservableCollection<SteamAccountViewModel> _accounts = [];
@@ -33,19 +43,45 @@ public partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     private string _updateUrl = string.Empty;
 
+    public MainWindowViewModel(
+        ISteamService steamService,
+        IDialogService dialogService,
+        IUpdateService updateService,
+        ISteamRegistryHelper registryHelper,
+        IAppDataService appDataService,
+        IIconHelper iconHelper,
+        IShortcutHelper shortcutHelper,
+        ISettingsService settingsService,
+        IImageCache imageCache)
+    {
+        _steamService = steamService;
+        _dialogService = dialogService;
+        _updateService = updateService;
+        _registryHelper = registryHelper;
+        _appDataService = appDataService;
+        _iconHelper = iconHelper;
+        _shortcutHelper = shortcutHelper;
+        _settingsService = settingsService;
+        _imageCache = imageCache;
+    }
+
     [RelayCommand]
-    public async Task LoadAccounts()
+    public async Task LoadAccounts(CancellationToken cancellationToken)
     {
         IsLoading = true;
         StatusMessage = "Loading accounts...";
         Accounts.Clear();
 
-        _ = CheckForUpdates();
+        _ = CheckForUpdates(cancellationToken);
 
         try
         {
-            var activeUser = SteamService.GetActiveAccountName();
-            var accounts = await Task.Run(() => _steamService.GetSteamUsers());
+            var (activeUser, accounts) = await Task.Run(async () =>
+            {
+                var user = _registryHelper.GetAutoLoginUser();
+                var accs = await _steamService.GetSteamUsers(cancellationToken);
+                return (user, accs);
+            }, cancellationToken);
 
             foreach (var acc in accounts)
             {
@@ -64,8 +100,12 @@ public partial class MainWindowViewModel : ObservableObject
             {
                 foreach (var accVm in Accounts)
                 {
-                    await _steamService.EnrichAccountInfo(accVm.Model);
-                    Application.Current.Dispatcher.Invoke(() => accVm.RefreshFromModel());
+                    await _steamService.EnrichAccountInfo(accVm.Model, CancellationToken.None);
+                    Application.Current.Dispatcher.Invoke(() => 
+                    {
+                        accVm.RefreshFromModel();
+                        accVm.IsLoading = false;
+                    });
                 }
             });
         }
@@ -82,46 +122,40 @@ public partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void OpenAbout()
     {
-        var aboutViewModel = new AboutViewModel();
-        var aboutWindow = new AboutWindow(aboutViewModel);
-        aboutWindow.Owner = Application.Current.MainWindow;
-        aboutWindow.ShowDialog();
+        _dialogService.ShowAboutDialog();
     }
 
     [RelayCommand]
     private void OpenSettings()
     {
-        var settingsViewModel = new SettingsViewModel(_steamService);
-        var settingsWindow = new SettingsWindow(settingsViewModel);
-        settingsWindow.Owner = Application.Current.MainWindow;
-        settingsWindow.ShowDialog();
+        _dialogService.ShowSettingsDialog();
     }
 
     [RelayCommand]
-    private async Task SwitchAccount(SteamAccountViewModel accountVm)
+    private async Task SwitchAccount(SteamAccountViewModel accountVm, CancellationToken cancellationToken)
     {
-        await SwitchWithState(accountVm, 1);
+        await SwitchWithState(accountVm, 1, cancellationToken);
     }
 
     [RelayCommand]
-    private async Task SwitchOnline(SteamAccountViewModel accountVm)
+    private async Task SwitchOnline(SteamAccountViewModel accountVm, CancellationToken cancellationToken)
     {
-        await SwitchWithState(accountVm, 1);
+        await SwitchWithState(accountVm, 1, cancellationToken);
     }
 
     [RelayCommand]
-    private async Task SwitchInvisible(SteamAccountViewModel accountVm)
+    private async Task SwitchInvisible(SteamAccountViewModel accountVm, CancellationToken cancellationToken)
     {
-        await SwitchWithState(accountVm, 7);
+        await SwitchWithState(accountVm, 7, cancellationToken);
     }
 
     [RelayCommand]
-    private async Task SwitchOffline(SteamAccountViewModel accountVm)
+    private async Task SwitchOffline(SteamAccountViewModel accountVm, CancellationToken cancellationToken)
     {
-        await SwitchWithState(accountVm, 0);
+        await SwitchWithState(accountVm, 0, cancellationToken);
     }
 
-    private async Task SwitchWithState(SteamAccountViewModel? accountVm, int state)
+    private async Task SwitchWithState(SteamAccountViewModel? accountVm, int state, CancellationToken cancellationToken)
     {
         if (accountVm == null)
         {
@@ -133,12 +167,12 @@ public partial class MainWindowViewModel : ObservableObject
 
         try
         {
-            await Task.Run(() => _steamService.SwitchAccount(accountVm.Model, state));
+            await _steamService.SwitchAccount(accountVm.Model, state, cancellationToken);
             StatusMessage = $"Switched to {accountVm.AccountName}.";
             Accounts.FirstOrDefault(acc => acc.IsActive)?.IsActive = false;
             accountVm.IsActive = true;
 
-            if (SettingsService.Settings.AutoClose)
+            if (_settingsService.Settings.AutoClose)
             {
                 Application.Current.Shutdown();
             }
@@ -154,13 +188,13 @@ public partial class MainWindowViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task AddAccount()
+    private async Task AddAccount(CancellationToken cancellationToken)
     {
         IsLoading = true;
         StatusMessage = "Starting Steam for new login...";
         try
         {
-            await Task.Run(() => SteamService.StartSteamLogin());
+            await _steamService.StartSteamLogin(cancellationToken);
             StatusMessage = "Steam started. Please log in.";
         }
         catch (Exception ex)
@@ -174,14 +208,14 @@ public partial class MainWindowViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void ForgetAccount(SteamAccountViewModel? accountVm)
+    private async Task ForgetAccount(SteamAccountViewModel? accountVm, CancellationToken cancellationToken)
     {
         if (accountVm == null)
         {
             return;
         }
 
-        SteamService.ForgetAccount(accountVm.Model.SteamId64);
+        await _steamService.ForgetAccount(accountVm.Model.SteamId64, cancellationToken);
         Accounts.Remove(accountVm);
         StatusMessage = $"Forgot {accountVm.AccountName}";
     }
@@ -196,7 +230,7 @@ public partial class MainWindowViewModel : ObservableObject
 
         try
         {
-            var steamPath = SteamRegistryHelper.GetSteamPath();
+            var steamPath = _registryHelper.GetSteamPath();
 
             if (string.IsNullOrEmpty(steamPath))
             {
@@ -239,15 +273,15 @@ public partial class MainWindowViewModel : ObservableObject
             var desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
             var shortcutPath = Path.Combine(desktop, $"Switch to {accountVm.AccountName}.lnk");
 
-            var iconPath = SteamService.GetCachedIconPath(accountVm.Model.SteamId64);
+            var iconPath = _imageCache.GetCachedIconPath(accountVm.Model.SteamId64);
             if (iconPath == null)
             {
-                var avatarPath = Path.Combine(AppDataService.GetCachePath("Avatars"),
+                var avatarPath = Path.Combine(_appDataService.GetCachePath(Constants.AvatarsFolderName),
                     $"{accountVm.Model.SteamId64}.jpg");
                 if (File.Exists(avatarPath))
                 {
                     var newIconPath = Path.ChangeExtension(avatarPath, ".ico");
-                    IconHelper.CreateIconFromImage(avatarPath, newIconPath);
+                    _iconHelper.CreateIconFromImage(avatarPath, newIconPath);
                     if (File.Exists(newIconPath))
                     {
                         iconPath = newIconPath;
@@ -255,7 +289,7 @@ public partial class MainWindowViewModel : ObservableObject
                 }
             }
 
-            ShortcutHelper.CreateShortcut(
+            _shortcutHelper.CreateShortcut(
                 shortcutPath,
                 exePath!,
                 $"--switch {accountVm.Model.SteamId64}",
@@ -336,7 +370,7 @@ public partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    private async Task CheckForUpdates()
+    private async Task CheckForUpdates(CancellationToken cancellationToken)
     {
         await Task.Yield();
 
@@ -348,7 +382,7 @@ public partial class MainWindowViewModel : ObservableObject
                 return;
             }
 
-            var info = await UpdateService.CheckForUpdateAsync(version);
+            var info = await _updateService.CheckForUpdate(version, cancellationToken);
             if (info.IsAvailable)
             {
                 UpdateUrl = info.ReleaseUrl;

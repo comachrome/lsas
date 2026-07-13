@@ -34,45 +34,61 @@ public partial class SteamAccountViewModel : ObservableObject
     [ObservableProperty]
     private bool _isActive;
 
+    [ObservableProperty]
+    private bool _isLoading = true;
+
     public void RefreshFromModel()
     {
-        AvatarSource = LoadImage(Model.AvatarUrl);
         IsVacBanned = Model.IsVacBanned;
         IsLimited = Model.IsLimited;
         OnPropertyChanged(nameof(AccountName));
         OnPropertyChanged(nameof(PersonaName));
+        
+        LoadImageAsync(Model.AvatarUrl);
     }
 
-    private static ImageSource? LoadImage(string path)
+    private void LoadImageAsync(string path)
     {
         if (string.IsNullOrEmpty(path))
         {
-            return null;
+            AvatarSource = null;
+            return;
         }
 
-        try
+        if (path.StartsWith("http", StringComparison.OrdinalIgnoreCase) || path.StartsWith("pack://", StringComparison.OrdinalIgnoreCase))
         {
-            if (path.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-            {
-                return new BitmapImage(new Uri(path));
-            }
-
-            if (File.Exists(path))
-            {
-                var bitmap = new BitmapImage();
-                bitmap.BeginInit();
-                bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                bitmap.UriSource = new Uri(path);
-                bitmap.EndInit();
-                bitmap.Freeze();
-                return bitmap;
-            }
+            AvatarSource = new BitmapImage(new Uri(path));
+            return;
         }
-        catch
+
+        Task.Run(() =>
         {
-            // Ignore errors
-        }
+            try
+            {
+                BitmapImage? bitmap = null;
 
-        return null;
+                if (File.Exists(path))
+                {
+                    bitmap = new BitmapImage();
+                    bitmap.BeginInit();
+                    bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                    bitmap.UriSource = new Uri(path);
+                    bitmap.EndInit();
+                    bitmap.Freeze();
+                }
+
+                if (bitmap != null)
+                {
+                    System.Windows.Application.Current.Dispatcher.Invoke(() =>
+                    {
+                        AvatarSource = bitmap;
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                LightSteamAccountSwitcher.Core.Logger.Error($"Failed to load avatar from {path}: {ex.Message}");
+            }
+        });
     }
 }

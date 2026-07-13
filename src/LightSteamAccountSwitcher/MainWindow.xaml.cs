@@ -1,5 +1,4 @@
 using System.Windows;
-using System.Windows.Input;
 using LightSteamAccountSwitcher.ViewModels;
 
 namespace LightSteamAccountSwitcher;
@@ -9,17 +8,14 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        var viewModel = new MainWindowViewModel();
-        DataContext = viewModel;
-        Loaded += async (s, e) => await viewModel.LoadAccounts();
-    }
-
-    private void Header_MouseDown(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ChangedButton == MouseButton.Left)
+        Loaded += async (s, e) =>
         {
-            DragMove();
-        }
+            if (DataContext is MainWindowViewModel vm)
+            {
+                var token = ((App)Application.Current).AppShutdownToken;
+                await vm.LoadAccounts(token);
+            }
+        };
     }
 
     private void Close_Click(object sender, RoutedEventArgs e)

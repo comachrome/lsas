@@ -1,32 +1,34 @@
+using System.IO;
 using System.Runtime.Versioning;
 using Microsoft.Win32;
 
 namespace LightSteamAccountSwitcher.Windows;
 
 [SupportedOSPlatform("windows")]
-public static class SteamRegistryHelper
+public class SteamRegistryHelper : ISteamRegistryHelper
 {
     private const string SteamRegistryPath = @"Software\Valve\Steam";
 
-    public static string? GetSteamPath()
+    public string? GetSteamPath()
     {
         using var key = Registry.CurrentUser.OpenSubKey(SteamRegistryPath);
-        return key?.GetValue("SteamPath") as string;
+        var path = key?.GetValue("SteamPath") as string;
+        return path?.Replace('/', Path.DirectorySeparatorChar);
     }
 
-    public static string? GetAutoLoginUser()
+    public string? GetAutoLoginUser()
     {
         using var key = Registry.CurrentUser.OpenSubKey(SteamRegistryPath);
         return key?.GetValue("AutoLoginUser") as string;
     }
 
-    public static void SetAutoLoginUser(string username)
+    public void SetAutoLoginUser(string username)
     {
         using var key = Registry.CurrentUser.CreateSubKey(SteamRegistryPath);
         key.SetValue("AutoLoginUser", username);
     }
 
-    public static void SetRememberPassword(bool remember)
+    public void SetRememberPassword(bool remember)
     {
         using var key = Registry.CurrentUser.CreateSubKey(SteamRegistryPath);
         key.SetValue("RememberPassword", remember ? 1 : 0);

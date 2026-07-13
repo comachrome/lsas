@@ -3,9 +3,10 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:behaviors="clr-namespace:LightSteamAccountSwitcher.Behaviors"
         mc:Ignorable="d"
-        Title="Settings" Height="250" Width="350"
-        MinHeight="250" MinWidth="300"
+        Title="Settings" Width="350" SizeToContent="Height"
+        MinWidth="300"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         ResizeMode="NoResize">
@@ -14,12 +15,12 @@
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="40" />
-                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="60" />
             </Grid.RowDefinitions>
 
             <!-- Header -->
-            <Grid Grid.Row="0" Background="Transparent" MouseDown="Header_MouseDown">
+            <Grid Grid.Row="0" Background="Transparent" behaviors:WindowDragBehavior.IsEnabled="True">
                 <TextBlock Text="Settings" FontWeight="Bold" FontSize="14" Foreground="White"
                            VerticalAlignment="Center" HorizontalAlignment="Center" />
                 <Button Content="r" Click="Close_Click" FontFamily="Marlett"
@@ -27,7 +28,7 @@
                         Background="Transparent" BorderThickness="0" Foreground="#888">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
-                            <Border Background="{TemplateBinding Background}" CornerRadius="4">
+                            <Border Background="{TemplateBinding Background}" CornerRadius="8">
                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
                             <ControlTemplate.Triggers>
@@ -75,13 +76,45 @@
                     </CheckBox.Template>
                 </CheckBox>
 
+                <CheckBox Content="Force kill Steam (skip graceful exit)" IsChecked="{Binding ForceKillSteam}"
+                          Foreground="#FFA0A0" Margin="0,0,0,20">
+                    <CheckBox.LayoutTransform>
+                        <ScaleTransform ScaleX="1.1" ScaleY="1.1" />
+                    </CheckBox.LayoutTransform>
+                    <CheckBox.Template>
+                        <ControlTemplate TargetType="CheckBox">
+                            <StackPanel Orientation="Horizontal">
+                                <Border x:Name="checkBoxBorder" Width="18" Height="18" CornerRadius="3"
+                                        Background="#161616" BorderBrush="#333" BorderThickness="1"
+                                        VerticalAlignment="Center" Margin="0,0,10,0">
+                                    <Grid>
+                                        <Path x:Name="checkMark" Data="M 1,8 L 5.5,12 L 14,4" Stroke="#FFA0A0"
+                                              StrokeThickness="2"
+                                              Visibility="Collapsed" HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                                    </Grid>
+                                </Border>
+                                <ContentPresenter VerticalAlignment="Center" />
+                            </StackPanel>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="checkBoxBorder" Property="BorderBrush" Value="#666" />
+                                </Trigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="checkMark" Property="Visibility" Value="Visible" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </CheckBox.Template>
+                </CheckBox>
+
                 <StackPanel Orientation="Horizontal">
                     <Button Content="Clear Cache" Command="{Binding ClearCacheCommand}"
                             Background="#222" Foreground="#DDD" BorderThickness="0"
                             Padding="15,8" Margin="0,0,10,0" Cursor="Hand" FontSize="12">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
-                                <Border x:Name="border" Background="{TemplateBinding Background}" CornerRadius="4">
+                                <Border x:Name="border" Background="{TemplateBinding Background}" CornerRadius="8">
                                     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
                                                       Margin="{TemplateBinding Padding}" />
                                 </Border>
@@ -98,7 +131,7 @@
                             Padding="15,8" Cursor="Hand" FontSize="12">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
-                                <Border x:Name="border" Background="{TemplateBinding Background}" CornerRadius="4">
+                                <Border x:Name="border" Background="{TemplateBinding Background}" CornerRadius="8">
                                     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
                                                       Margin="{TemplateBinding Padding}" />
                                 </Border>
@@ -121,7 +154,7 @@
                         Padding="30,6" FontWeight="SemiBold" Cursor="Hand" VerticalAlignment="Center">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
-                            <Border x:Name="Border" Background="{TemplateBinding Background}" CornerRadius="4"
+                            <Border x:Name="Border" Background="{TemplateBinding Background}" CornerRadius="8"
                                     Padding="{TemplateBinding Padding}">
                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>

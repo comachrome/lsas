@@ -5,18 +5,20 @@ using LightSteamAccountSwitcher.Core.Services;
 
 namespace LightSteamAccountSwitcher.Steam;
 
-public class ImageCache
+public class ImageCache : IImageCache
 {
     private readonly HttpClient _httpClient;
+    private readonly IAppDataService _appDataService;
 
-    public ImageCache(HttpClient httpClient)
+    public ImageCache(HttpClient httpClient, IAppDataService appDataService)
     {
         _httpClient = httpClient;
+        _appDataService = appDataService;
     }
 
-    public static string? GetCachedAvatarPath(string steamId)
+    public string? GetCachedAvatarPath(string steamId)
     {
-        var cacheDir = AppDataService.GetCachePath("Avatars");
+        var cacheDir = _appDataService.GetCachePath(Constants.AvatarsFolderName);
         var path = Path.Combine(cacheDir, $"{steamId}.jpg");
         if (File.Exists(path))
         {
@@ -26,15 +28,15 @@ public class ImageCache
         return null;
     }
 
-    public static string? GetCachedIconPath(string steamId)
+    public string? GetCachedIconPath(string steamId)
     {
-        var cacheDir = AppDataService.GetCachePath("Avatars");
+        var cacheDir = _appDataService.GetCachePath(Constants.AvatarsFolderName);
         var path = Path.Combine(cacheDir, $"{steamId}.ico");
 
         return File.Exists(path) ? path : null;
     }
 
-    public static bool IsCacheValid(string steamId)
+    public bool IsCacheValid(string steamId)
     {
         var path = GetCachedAvatarPath(steamId);
         if (path == null)
@@ -53,20 +55,20 @@ public class ImageCache
         }
     }
 
-    public async Task<string?> DownloadAndCacheAvatar(string steamId, string url)
+    public async Task<string?> DownloadAndCacheAvatar(string steamId, string url, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(url))
         {
             return null;
         }
 
-        var cacheDir = AppDataService.GetCachePath("Avatars");
+        var cacheDir = _appDataService.GetCachePath(Constants.AvatarsFolderName);
         var path = Path.Combine(cacheDir, $"{steamId}.jpg");
 
         try
         {
-            var bytes = await _httpClient.GetByteArrayAsync(url);
-            await File.WriteAllBytesAsync(path, bytes);
+            var bytes = await _httpClient.GetByteArrayAsync(url, cancellationToken);
+            await File.WriteAllBytesAsync(path, bytes, cancellationToken);
 
             return path;
         }
@@ -81,24 +83,31 @@ public class ImageCache
         }
     }
 
-    public void ClearCache()
+    public Task ClearCache(CancellationToken cancellationToken)
     {
-        var cacheDir = AppDataService.GetCachePath("Avatars");
-        if (!Directory.Exists(cacheDir))
+        return Task.Run(() =>
         {
-            return;
-        }
+            var cacheDir = _appDataService.GetCachePath(Constants.AvatarsFolderName);
+            if (!Directory.Exists(cacheDir))
+            {
+                return;
+            }
 
-        foreach (var file in Directory.GetFiles(cacheDir))
-        {
-            try
+            foreach (var file in Directory.GetFiles(cacheDir))
             {
-                File.Delete(file);
+                try
+                {
+                    File.Delete(file);
+                }
+                catch (IOException)
+                {
+                    // Ignore locked files (currently displayed in UI)
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error($"Error clearing image cache file {file}: {ex.Message}");
+                }
             }
-            catch (IOException)
-            {
-                // Ignore locked files (currently displayed in UI)
-            }
-        }
+        });
     }
 }

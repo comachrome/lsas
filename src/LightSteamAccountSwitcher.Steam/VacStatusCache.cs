@@ -7,26 +7,42 @@ using LightSteamAccountSwitcher.Core.Utils;
 
 namespace LightSteamAccountSwitcher.Steam;
 
-public class VacStatusCache
+public class VacStatusCache : IVacStatusCache
 {
-    private const string CacheFileName = "vac_cache.json";
-    private readonly string _cacheFileName = Path.Combine(AppDataService.GetCachePath(), CacheFileName);
+    private readonly IAppDataService _appDataService;
+    private readonly string _cacheFileName;
+    private readonly SemaphoreSlim _semaphore = new(1, 1);
 
     private List<SteamProfile> _cache = [];
     private bool _isLoaded;
 
-    private void EnsureLoaded()
+    public VacStatusCache(IAppDataService appDataService)
+    {
+        _appDataService = appDataService;
+        _cacheFileName = Path.Combine(_appDataService.GetCachePath(), Constants.VacCacheFileName);
+    }
+
+    private async Task EnsureLoaded(CancellationToken cancellationToken)
     {
         if (_isLoaded)
         {
             return;
         }
 
-        LoadCache();
-        _isLoaded = true;
+        await _semaphore.WaitAsync(cancellationToken);
+        try
+        {
+            if (_isLoaded) return;
+            await LoadCache(cancellationToken);
+            _isLoaded = true;
+        }
+        finally
+        {
+            _semaphore.Release();
+        }
     }
 
-    private void LoadCache()
+    private async Task LoadCache(CancellationToken cancellationToken)
     {
         if (!File.Exists(_cacheFileName))
         {
@@ -35,21 +51,21 @@ public class VacStatusCache
 
         try
         {
-            var json = File.ReadAllText(_cacheFileName);
+            var json = await File.ReadAllTextAsync(_cacheFileName, cancellationToken);
             _cache = JsonSerializer.Deserialize(json, AppJsonContext.Default.ListSteamProfile) ?? [];
         }
-        catch
+        catch (Exception ex)
         {
-            //
+            Logger.Error($"Failed to load vac cache: {ex.Message}");
         }
     }
 
-    private void Save(IEnumerable<SteamProfile> profiles)
+    private async Task Save(IEnumerable<SteamProfile> profiles, CancellationToken cancellationToken)
     {
         try
         {
             var json = JsonSerializer.Serialize(profiles.ToList(), AppJsonContext.Default.ListSteamProfile);
-            File.WriteAllText(_cacheFileName, json);
+            await File.WriteAllTextAsync(_cacheFileName, json, cancellationToken);
         }
         catch (Exception ex)
         {
@@ -57,48 +73,90 @@ public class VacStatusCache
         }
     }
 
-    public void Update(string steamId, bool vac, bool limited)
+    public async Task Update(string steamId, bool vac, bool limited, CancellationToken cancellationToken)
     {
-        EnsureLoaded();
-        var existing = _cache.FirstOrDefault(x => x.SteamId64 == steamId);
+        await EnsureLoaded(cancellationToken);
 
-        if (existing != null)
+        await _semaphore.WaitAsync(cancellationToken);
+        try
         {
-            existing.VacBanned = vac;
-            existing.IsLimitedAccount = limited;
-            existing.LastUpdated = DateTime.Now;
-        }
-        else
-        {
-            _cache.Add(new SteamProfile
+            var existing = _cache.FirstOrDefault(x => x.SteamId64 == steamId);
+
+            if (existing != null)
             {
-                SteamId64 = steamId,
-                VacBanned = vac,
-                IsLimitedAccount = limited,
-                LastUpdated = DateTime.Now
-            });
+                existing.VacBanned = vac;
+                existing.IsLimitedAccount = limited;
+                existing.LastUpdated = DateTime.Now;
+            }
+            else
+            {
+                _cache.Add(new SteamProfile
+                {
+                    SteamId64 = steamId,
+                    VacBanned = vac,
+                    IsLimitedAccount = limited,
+                    LastUpdated = DateTime.Now
+                });
+            }
+
+            await Save(_cache, cancellationToken);
         }
-
-        Save(_cache);
+        finally
+        {
+            _semaphore.Release();
+        }
     }
 
-    public SteamProfile? Get(string steamId64)
+    public async Task<SteamProfile?> Get(string steamId64, CancellationToken cancellationToken)
     {
-        EnsureLoaded();
-        return _cache.FirstOrDefault(x => x.SteamId64 == steamId64);
+        await EnsureLoaded(cancellationToken);
+        
+        await _semaphore.WaitAsync(cancellationToken);
+        try
+        {
+            return _cache.FirstOrDefault(x => x.SteamId64 == steamId64);
+        }
+        finally
+        {
+            _semaphore.Release();
+        }
     }
 
-    public bool IsCacheValid(string steamId)
+    public async Task<bool> IsCacheValid(string steamId, CancellationToken cancellationToken)
     {
-        EnsureLoaded();
-        var profile = _cache.FirstOrDefault(x => x.SteamId64 == steamId);
-        return profile != null && DateTime.Now - profile.LastUpdated < TimeSpan.FromDays(1);
+        await EnsureLoaded(cancellationToken);
+        
+        await _semaphore.WaitAsync(cancellationToken);
+        try
+        {
+            var profile = _cache.FirstOrDefault(x => x.SteamId64 == steamId);
+            return profile != null && DateTime.Now - profile.LastUpdated < TimeSpan.FromDays(1);
+        }
+        finally
+        {
+            _semaphore.Release();
+        }
     }
 
-    public void ClearCache()
+    public async Task ClearCache(CancellationToken cancellationToken)
     {
-        File.Delete(_cacheFileName);
-        _cache.Clear();
-        _isLoaded = true;
+        await _semaphore.WaitAsync(cancellationToken);
+        try
+        {
+            if (File.Exists(_cacheFileName))
+            {
+                File.Delete(_cacheFileName);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Error($"Error deleting vac cache file: {ex.Message}");
+        }
+        finally
+        {
+            _cache.Clear();
+            _isLoaded = true;
+            _semaphore.Release();
+        }
     }
 }

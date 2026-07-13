@@ -1,10 +1,10 @@
 namespace LightSteamAccountSwitcher.Core.Services;
 
-public static class AppDataService
+public class AppDataService : IAppDataService
 {
-    private static string? _appDataPath;
+    private string? _appDataPath;
 
-    public static string GetAppDataPath()
+    public string GetAppDataPath()
     {
         if (_appDataPath != null)
         {
@@ -12,7 +12,7 @@ public static class AppDataService
         }
 
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        _appDataPath = Path.Combine(localAppData, "LightSteamAccountSwitcher");
+        _appDataPath = Path.Combine(localAppData, Constants.AppDataFolderName);
 
         if (!Directory.Exists(_appDataPath))
         {
@@ -22,9 +22,9 @@ public static class AppDataService
         return _appDataPath;
     }
 
-    public static string GetCachePath(string subFolder = "")
+    public string GetCachePath(string subFolder = "")
     {
-        var path = Path.Combine(GetAppDataPath(), "Cache", subFolder);
+        var path = Path.Combine(GetAppDataPath(), Constants.CacheFolderName, subFolder);
         if (!Directory.Exists(path))
         {
             Directory.CreateDirectory(path);

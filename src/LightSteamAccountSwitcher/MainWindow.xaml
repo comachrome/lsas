@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:behaviors="clr-namespace:LightSteamAccountSwitcher.Behaviors"
         mc:Ignorable="d"
         x:Name="RootWindow"
         Title="Light Steam Account Switcher" Height="500" Width="850"
@@ -145,7 +146,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}" CornerRadius="4">
+                        <Border Background="{TemplateBinding Background}" CornerRadius="8">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
@@ -179,7 +180,7 @@
             </Grid.RowDefinitions>
 
             <!-- Custom Header -->
-            <Grid Grid.Row="0" Background="Transparent" MouseDown="Header_MouseDown">
+            <Grid Grid.Row="0" Background="Transparent" behaviors:WindowDragBehavior.IsEnabled="True">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -210,26 +211,29 @@
 
                 <!-- Actions & Window Controls -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="0,0,10,0">
-                    <Button Content="🛈" Command="{Binding OpenAboutCommand}"
-                            ToolTip="About"
+                    <Button Content="ℹ️" Command="{Binding OpenAboutCommand}"
+                            ToolTip="About" FontFamily="Segoe UI Emoji"
                             Margin="0,0,10,0" Style="{StaticResource WindowBtn}" />
 
-                    <Button Content="⚙" Command="{Binding OpenSettingsCommand}"
-                            ToolTip="Settings"
+                    <Button Content="⚙️" Command="{Binding OpenSettingsCommand}"
+                            ToolTip="Settings" FontFamily="Segoe UI Emoji"
                             Margin="0,0,10,0" Style="{StaticResource WindowBtn}" />
 
                     <Button Content="+ Add Account" Command="{Binding AddAccountCommand}"
-                            Background="#2A475E" Foreground="#94D4F7" BorderThickness="0"
-                            Padding="15,8" Margin="0,8,15,8" FontWeight="SemiBold" FontSize="13" Cursor="Hand">
+                            Background="#181818" Foreground="#CCCCCC" BorderBrush="#333333" BorderThickness="1"
+                            Padding="15,7,15,8" Margin="0,8,15,8" FontWeight="SemiBold" FontSize="13" Cursor="Hand">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
-                                <Border x:Name="Border" Background="{TemplateBinding Background}" CornerRadius="6">
+                                <Border x:Name="Border" Background="{TemplateBinding Background}" 
+                                        BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                                        CornerRadius="8">
                                     <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center"
                                                       VerticalAlignment="Center" />
                                 </Border>
                                 <ControlTemplate.Triggers>
                                     <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="Border" Property="Background" Value="#2E6087" />
+                                        <Setter TargetName="Border" Property="Background" Value="#252525" />
+                                        <Setter TargetName="Border" Property="BorderBrush" Value="#555555" />
                                     </Trigger>
                                 </ControlTemplate.Triggers>
                             </ControlTemplate>
@@ -339,19 +343,31 @@
 
                                                 <!-- Tags -->
                                                 <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                                                    <Border Background="#2A1111" CornerRadius="3" Padding="6,2"
+                                                    <Border Background="#2A1111" CornerRadius="8" Padding="8,2"
                                                             Margin="0,0,6,0"
                                                             Visibility="{Binding IsVacBanned, Converter={StaticResource BooleanToVisibilityConverter}}">
                                                         <TextBlock Text="VAC" Foreground="#FF5555" FontSize="10"
                                                                    FontWeight="Bold" />
                                                     </Border>
-                                                    <Border Background="#2A2211" CornerRadius="3" Padding="6,2"
+                                                    <Border Background="#2A2211" CornerRadius="8" Padding="8,2"
                                                             Visibility="{Binding IsLimited, Converter={StaticResource BooleanToVisibilityConverter}}">
                                                         <TextBlock Text="LIMIT" Foreground="#FFCC00" FontSize="10"
                                                                    FontWeight="Bold" />
                                                     </Border>
                                                 </StackPanel>
                                             </StackPanel>
+                                            <!-- Active Checkmark -->
+                                            <Path Grid.Column="1" Data="M4,9 L8,13 L14,4" Stroke="#10B981" StrokeThickness="2.5" 
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                  HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,6,0"
+                                                  Visibility="{Binding IsActive, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                                  
+                                            <!-- Loading Indicator -->
+                                            <ProgressBar Grid.Column="0" Grid.ColumnSpan="2" 
+                                                         VerticalAlignment="Bottom" Height="2"
+                                                         IsIndeterminate="True"
+                                                         Background="Transparent" BorderThickness="0" Foreground="#666666"
+                                                         Visibility="{Binding IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}" />
                                         </Grid>
                                     </Border>
                                     <ControlTemplate.Triggers>
@@ -359,14 +375,10 @@
                                             <Setter TargetName="CardBorder" Property="Background" Value="#222222" />
                                             <Setter TargetName="CardBorder" Property="BorderBrush" Value="#555555" />
                                         </Trigger>
-                                        <Trigger Property="IsSelected" Value="True">
-                                            <Setter TargetName="CardBorder" Property="Background" Value="#333333" />
-                                            <Setter TargetName="CardBorder" Property="BorderBrush" Value="#666666" />
-                                        </Trigger>
                                         <DataTrigger Binding="{Binding IsActive}" Value="True">
-                                            <Setter TargetName="CardBorder" Property="BorderBrush" Value="#FFFFFF" />
-                                            <Setter TargetName="CardBorder" Property="BorderThickness" Value="1" />
-                                            <Setter TargetName="CardBorder" Property="Background" Value="#1A1A1A" />
+                                            <Setter TargetName="CardBorder" Property="BorderBrush" Value="#10B981" />
+                                            <Setter TargetName="CardBorder" Property="BorderThickness" Value="2" />
+                                            <Setter TargetName="CardBorder" Property="Background" Value="#121D18" />
                                         </DataTrigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>

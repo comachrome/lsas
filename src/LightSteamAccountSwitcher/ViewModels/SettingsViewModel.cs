@@ -9,30 +9,40 @@ namespace LightSteamAccountSwitcher.ViewModels;
 
 public partial class SettingsViewModel : ObservableObject
 {
-    private readonly SteamService _steamService;
+    private readonly ISteamService _steamService;
+    private readonly ISettingsService _settingsService;
+    private readonly IAppDataService _appDataService;
 
     [ObservableProperty]
     private bool _autoClose;
 
-    public SettingsViewModel(SteamService steamService)
+    [ObservableProperty]
+    private bool _forceKillSteam;
+
+    public SettingsViewModel(
+        ISteamService steamService,
+        ISettingsService settingsService,
+        IAppDataService appDataService)
     {
         _steamService = steamService;
-        SettingsService.Load();
+        _settingsService = settingsService;
+        _appDataService = appDataService;
 
-        AutoClose = SettingsService.Settings.AutoClose;
+        _settingsService.Load();
+        AutoClose = _settingsService.Settings.AutoClose;
+        ForceKillSteam = _settingsService.Settings.ForceKillSteam;
     }
 
-    public SettingsViewModel() : this(new SteamService()) { }
-
     [RelayCommand]
-    private void Save()
+    private async Task Save(CancellationToken cancellationToken)
     {
-        SettingsService.Settings.AutoClose = AutoClose;
-        SettingsService.Save();
+        _settingsService.Settings.AutoClose = AutoClose;
+        _settingsService.Settings.ForceKillSteam = ForceKillSteam;
+        await _settingsService.Save(cancellationToken);
     }
 
     [RelayCommand]
-    private void ClearCache()
+    private async Task ClearCache(CancellationToken cancellationToken)
     {
         if (MessageBox.Show("Are you sure you want to clear all cached images and data?",
                 "Clear Cache",
@@ -40,7 +50,7 @@ public partial class SettingsViewModel : ObservableObject
                 MessageBoxImage.Warning) ==
             MessageBoxResult.Yes)
         {
-            _steamService.ClearCache();
+            await _steamService.ClearCache(cancellationToken);
             MessageBox.Show("Cache cleared.", "Success", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
@@ -61,7 +71,7 @@ public partial class SettingsViewModel : ObservableObject
 
         try
         {
-            var appData = AppDataService.GetAppDataPath();
+            var appData = _appDataService.GetAppDataPath();
             if (Directory.Exists(appData))
             {
                 Directory.Delete(appData, true);

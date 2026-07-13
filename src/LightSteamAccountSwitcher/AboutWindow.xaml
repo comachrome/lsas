@@ -3,8 +3,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:behaviors="clr-namespace:LightSteamAccountSwitcher.Behaviors"
         mc:Ignorable="d"
-        Title="About" Height="250" Width="400"
+        Title="About" Width="400" SizeToContent="Height"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         ResizeMode="NoResize">
@@ -13,11 +14,12 @@
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="40" />
-                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="10" /> <!-- Add some bottom padding -->
             </Grid.RowDefinitions>
 
             <!-- Header -->
-            <Grid Grid.Row="0" Background="Transparent" MouseDown="Header_MouseDown">
+            <Grid Grid.Row="0" Background="Transparent" behaviors:WindowDragBehavior.IsEnabled="True">
                 <TextBlock Text="About" FontWeight="Bold" FontSize="14" Foreground="White"
                            VerticalAlignment="Center" HorizontalAlignment="Center" />
                 <Button Content="r"
@@ -28,7 +30,7 @@
                         Background="Transparent" BorderThickness="0" Foreground="#888">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
-                            <Border Background="{TemplateBinding Background}" CornerRadius="4">
+                            <Border Background="{TemplateBinding Background}" CornerRadius="8">
                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
                             <ControlTemplate.Triggers>
@@ -47,11 +49,11 @@
                 <TextBlock Text="Light Steam Account Switcher" FontSize="18" FontWeight="Bold" Foreground="White" />
                 <TextBlock Text="{Binding Version}" FontSize="12" Foreground="#888" Margin="0,0,0,15" />
 
-                <TextBlock Text="Author: alvkn" Foreground="#DDD" Margin="0,0,0,5" />
+                <TextBlock Text="Author: comachrome" Foreground="#DDD" Margin="0,0,0,5" />
 
                 <TextBlock Margin="0,0,0,5">
-                    <Hyperlink Command="{Binding OpenUrlCommand}" CommandParameter="https://github.com/alvkn/lsas"
-                               Foreground="#66C0F4">
+                    <Hyperlink Command="{Binding OpenUrlCommand}" CommandParameter="https://github.com/comachrome/lsas"
+                               TextDecorations="None" Foreground="#1A9FFF">
                         GitHub Repository
                     </Hyperlink>
                 </TextBlock>

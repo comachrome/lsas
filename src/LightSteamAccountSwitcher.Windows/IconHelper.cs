@@ -5,9 +5,9 @@ using LightSteamAccountSwitcher.Core;
 
 namespace LightSteamAccountSwitcher.Windows;
 
-public static class IconHelper
+public class IconHelper : IIconHelper
 {
-    public static void CreateIconFromImage(string inputPath, string outputPath)
+    public void CreateIconFromImage(string inputPath, string outputPath)
     {
         try
         {

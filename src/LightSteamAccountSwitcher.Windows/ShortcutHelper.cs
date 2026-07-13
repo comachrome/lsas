@@ -3,9 +3,9 @@ using System.Text;
 
 namespace LightSteamAccountSwitcher.Windows
 {
-    public static class ShortcutHelper
+    public class ShortcutHelper : IShortcutHelper
     {
-        public static void CreateShortcut(string shortcutPath,
+        public void CreateShortcut(string shortcutPath,
             string targetPath,
             string arguments = "",
             string description = "",

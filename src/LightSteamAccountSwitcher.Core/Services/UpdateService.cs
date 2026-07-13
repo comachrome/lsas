@@ -4,27 +4,31 @@ using LightSteamAccountSwitcher.Core.Models;
 
 namespace LightSteamAccountSwitcher.Core.Services;
 
-public static class UpdateService
+public class UpdateService : IUpdateService
 {
-    private const string RepoOwner = "alvkn";
-    private const string RepoName = "lsas";
-    private const string ApiUrl = $"https://api.github.com/repos/{RepoOwner}/{RepoName}/releases/latest";
+    private readonly HttpClient _httpClient;
 
-    public static async Task<UpdateInfo> CheckForUpdateAsync(string currentVersion)
+    public UpdateService(HttpClient httpClient)
+    {
+        _httpClient = httpClient;
+    }
+
+    public async Task<UpdateInfo> CheckForUpdate(string currentVersion, CancellationToken cancellationToken)
     {
         try
         {
-            using var client = new HttpClient();
-            client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("LightSteamAccountSwitcher",
-                currentVersion));
+            var apiUrl = string.Format(Constants.GitHubApiLatestReleaseUrl, Constants.GitHubRepoOwner, Constants.GitHubRepoName);
 
-            var response = await client.GetAsync(ApiUrl);
+            var request = new HttpRequestMessage(HttpMethod.Get, apiUrl);
+            request.Headers.UserAgent.Add(new ProductInfoHeaderValue("LightSteamAccountSwitcher", currentVersion));
+
+            var response = await _httpClient.SendAsync(request, cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
                 return new UpdateInfo { IsAvailable = false };
             }
 
-            var json = await response.Content.ReadAsStringAsync();
+            var json = await response.Content.ReadAsStringAsync(cancellationToken);
             var release = JsonSerializer.Deserialize<GitHubRelease>(json);
 
             if (release == null || string.IsNullOrEmpty(release.TagName))
@@ -42,13 +46,13 @@ public static class UpdateService
                 return new UpdateInfo
                 {
                     IsAvailable = true,
-                    ReleaseUrl = $"https://github.com/{RepoOwner}/{RepoName}/releases/latest"
+                    ReleaseUrl = $"https://github.com/{Constants.GitHubRepoOwner}/{Constants.GitHubRepoName}/releases/latest"
                 };
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Ignore network errors or parsing errors
+            Logger.Error($"Failed to check for updates: {ex.Message}");
         }
 
         return new UpdateInfo { IsAvailable = false };

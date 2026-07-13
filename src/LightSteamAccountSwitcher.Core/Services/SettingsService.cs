@@ -4,16 +4,23 @@ using LightSteamAccountSwitcher.Core.Utils;
 
 namespace LightSteamAccountSwitcher.Core.Services;
 
-public static class SettingsService
+public class SettingsService : ISettingsService
 {
     private const int CurrentVersion = 1;
-    private static readonly string SettingsPath = Path.Combine(AppDataService.GetAppDataPath(), "settings.json");
+    private readonly IAppDataService _appDataService;
+    private readonly string _settingsPath;
 
-    public static AppSettings Settings { get; private set; } = new();
+    public AppSettings Settings { get; private set; } = new();
 
-    public static void Load()
+    public SettingsService(IAppDataService appDataService)
     {
-        if (!File.Exists(SettingsPath))
+        _appDataService = appDataService;
+        _settingsPath = Path.Combine(_appDataService.GetAppDataPath(), Constants.SettingsFileName);
+    }
+
+    public void Load()
+    {
+        if (!File.Exists(_settingsPath))
         {
             Save();
             return;
@@ -21,7 +28,7 @@ public static class SettingsService
 
         try
         {
-            var json = File.ReadAllText(SettingsPath);
+            var json = File.ReadAllText(_settingsPath);
             Settings = JsonSerializer.Deserialize(json, AppJsonContext.Default.AppSettings) ?? new AppSettings();
 
             if (Settings.Version < CurrentVersion)
@@ -30,23 +37,37 @@ public static class SettingsService
                 Save();
             }
         }
-        catch
+        catch (Exception ex)
         {
+            Logger.Error($"Failed to load settings: {ex.Message}");
             Settings = new AppSettings();
             Save();
         }
     }
 
-    public static void Save()
+    public void Save()
     {
         try
         {
             var json = JsonSerializer.Serialize(Settings, AppJsonContext.Default.AppSettings);
-            File.WriteAllText(SettingsPath, json);
+            File.WriteAllText(_settingsPath, json);
         }
-        catch
+        catch (Exception ex)
         {
-            // Ignore save errors
+            Logger.Error($"Failed to save settings: {ex.Message}");
+        }
+    }
+
+    public async Task Save(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var json = JsonSerializer.Serialize(Settings, AppJsonContext.Default.AppSettings);
+            await File.WriteAllTextAsync(_settingsPath, json, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error($"Failed to save settings: {ex.Message}");
         }
     }
 }
