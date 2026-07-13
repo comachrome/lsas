@@ -14,24 +14,28 @@
         <PublishReadyToRun>true</PublishReadyToRun>
         <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
         <ApplicationIcon>Assets\LSAS.ico</ApplicationIcon>
-        <AssemblyVersion>1.2.0.0</AssemblyVersion>
-        <FileVersion>1.2.0.0</FileVersion>
+        <AssemblyVersion>1.3.0.0</AssemblyVersion>
+        <FileVersion>1.3.0.0</FileVersion>
     </PropertyGroup>
 
     <ItemGroup>
-        <ProjectReference Include="..\LightSteamAccountSwitcher.Core\LightSteamAccountSwitcher.Core.csproj"/>
-        <ProjectReference Include="..\LightSteamAccountSwitcher.Steam\LightSteamAccountSwitcher.Steam.csproj"/>
-        <ProjectReference Include="..\LightSteamAccountSwitcher.Windows\LightSteamAccountSwitcher.Windows.csproj"/>
+        <ProjectReference Include="..\LightSteamAccountSwitcher.Core\LightSteamAccountSwitcher.Core.csproj" />
+        <ProjectReference Include="..\LightSteamAccountSwitcher.Steam\LightSteamAccountSwitcher.Steam.csproj" />
+        <ProjectReference Include="..\LightSteamAccountSwitcher.Windows\LightSteamAccountSwitcher.Windows.csproj" />
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="CommunityToolkit.Mvvm" Version="8.2.2"/>
-        <PackageReference Include="VdfSerializer" Version="1.0.0"/>
+        <Resource Include="Assets\fallback_avatar.jpg" />
     </ItemGroup>
 
     <ItemGroup>
-        <None Remove="Assets\LSAS.ico"/>
-        <Resource Include="Assets\LSAS.ico"/>
+        <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+        <PackageReference Include="VdfSerializer" Version="1.0.0" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <None Remove="Assets\LSAS.ico" />
+        <Resource Include="Assets\LSAS.ico" />
     </ItemGroup>
 
 </Project>
