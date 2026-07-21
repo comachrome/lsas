@@ -7,4 +7,10 @@ public class AppSettings
     public bool AutoClose { get; set; }
 
     public bool ForceKillSteam { get; set; }
+
+    public bool BackgroundMode { get; set; }
+
+    public string OriginalExePath { get; set; } = string.Empty;
+
+    public bool HasShownTrayNotification { get; set; }
 }

@@ -1,8 +1,13 @@
+using System;
 using System.Collections.ObjectModel;
-using System.Diagnostics;
+using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Data;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LightSteamAccountSwitcher.Core;
@@ -19,14 +24,15 @@ public partial class MainWindowViewModel : ObservableObject
     private readonly IDialogService _dialogService;
     private readonly IUpdateService _updateService;
     private readonly ISteamRegistryHelper _registryHelper;
-    private readonly IAppDataService _appDataService;
-    private readonly IIconHelper _iconHelper;
-    private readonly IShortcutHelper _shortcutHelper;
     private readonly ISettingsService _settingsService;
-    private readonly IImageCache _imageCache;
+    private readonly IClipboardService _clipboardService;
+    private readonly IProcessLauncher _processLauncher;
+    private readonly IAccountShortcutService _accountShortcutService;
 
     [ObservableProperty]
     private ObservableCollection<SteamAccountViewModel> _accounts = [];
+
+    public ICollectionView AccountsView { get; }
 
     [ObservableProperty]
     private SteamAccountViewModel? _selectedAccount;
@@ -43,26 +49,104 @@ public partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     private string _updateUrl = string.Empty;
 
+    [ObservableProperty]
+    private string _searchText = string.Empty;
+
+    [ObservableProperty]
+    private string _selectedSortMode = "Active First";
+
+    [ObservableProperty]
+    private bool _hasNoMatchingAccounts;
+
+    public ObservableCollection<string> SortModes { get; } = new()
+    {
+        "Active First",
+        "Name (A-Z)",
+        "Warnings First"
+    };
+
     public MainWindowViewModel(
         ISteamService steamService,
         IDialogService dialogService,
         IUpdateService updateService,
         ISteamRegistryHelper registryHelper,
-        IAppDataService appDataService,
-        IIconHelper iconHelper,
-        IShortcutHelper shortcutHelper,
         ISettingsService settingsService,
-        IImageCache imageCache)
+        IClipboardService clipboardService,
+        IProcessLauncher processLauncher,
+        IAccountShortcutService accountShortcutService)
     {
         _steamService = steamService;
         _dialogService = dialogService;
         _updateService = updateService;
         _registryHelper = registryHelper;
-        _appDataService = appDataService;
-        _iconHelper = iconHelper;
-        _shortcutHelper = shortcutHelper;
         _settingsService = settingsService;
-        _imageCache = imageCache;
+        _clipboardService = clipboardService;
+        _processLauncher = processLauncher;
+        _accountShortcutService = accountShortcutService;
+
+        AccountsView = CollectionViewSource.GetDefaultView(Accounts);
+        AccountsView.Filter = FilterAccounts;
+        ApplySorting();
+    }
+
+    partial void OnSearchTextChanged(string value)
+    {
+        AccountsView.Refresh();
+        UpdateHasNoMatchingAccounts();
+    }
+
+    partial void OnSelectedSortModeChanged(string value)
+    {
+        ApplySorting();
+    }
+
+    private bool FilterAccounts(object item)
+    {
+        if (item is not SteamAccountViewModel acc) return false;
+        if (string.IsNullOrWhiteSpace(SearchText)) return true;
+
+        var query = SearchText.Trim();
+        return acc.PersonaName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+               acc.AccountName.Contains(query, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public void ApplySorting()
+    {
+        AccountsView.SortDescriptions.Clear();
+
+        switch (SelectedSortMode)
+        {
+            case "Name (A-Z)":
+                AccountsView.SortDescriptions.Add(new SortDescription(nameof(SteamAccountViewModel.PersonaName), ListSortDirection.Ascending));
+                break;
+            case "Warnings First":
+                AccountsView.SortDescriptions.Add(new SortDescription(nameof(SteamAccountViewModel.IsVacBanned), ListSortDirection.Descending));
+                AccountsView.SortDescriptions.Add(new SortDescription(nameof(SteamAccountViewModel.IsLimited), ListSortDirection.Descending));
+                AccountsView.SortDescriptions.Add(new SortDescription(nameof(SteamAccountViewModel.PersonaName), ListSortDirection.Ascending));
+                break;
+            case "Active First":
+            default:
+                AccountsView.SortDescriptions.Add(new SortDescription(nameof(SteamAccountViewModel.IsActive), ListSortDirection.Descending));
+                AccountsView.SortDescriptions.Add(new SortDescription(nameof(SteamAccountViewModel.PersonaName), ListSortDirection.Ascending));
+                break;
+        }
+
+        UpdateHasNoMatchingAccounts();
+    }
+
+    private void UpdateHasNoMatchingAccounts()
+    {
+        HasNoMatchingAccounts = AccountsView.IsEmpty;
+    }
+
+    public async Task CheckAndShowTrayNotification(Action showNotificationAction)
+    {
+        if (!_settingsService.Settings.HasShownTrayNotification)
+        {
+            _settingsService.Settings.HasShownTrayNotification = true;
+            await _settingsService.Save(CancellationToken.None);
+            showNotificationAction();
+        }
     }
 
     [RelayCommand]
@@ -95,6 +179,7 @@ public partial class MainWindowViewModel : ObservableObject
             }
 
             StatusMessage = $"Loaded {Accounts.Count} accounts.";
+            ApplySorting();
 
             _ = Task.Run(async () =>
             {
@@ -105,6 +190,7 @@ public partial class MainWindowViewModel : ObservableObject
                     {
                         accVm.RefreshFromModel();
                         accVm.IsLoading = false;
+                        ApplySorting();
                     });
                 }
             });
@@ -116,6 +202,7 @@ public partial class MainWindowViewModel : ObservableObject
         finally
         {
             IsLoading = false;
+            UpdateHasNoMatchingAccounts();
         }
     }
 
@@ -171,10 +258,18 @@ public partial class MainWindowViewModel : ObservableObject
             StatusMessage = $"Switched to {accountVm.AccountName}.";
             Accounts.FirstOrDefault(acc => acc.IsActive)?.IsActive = false;
             accountVm.IsActive = true;
+            ApplySorting();
 
             if (_settingsService.Settings.AutoClose)
             {
-                Application.Current.Shutdown();
+                if (_settingsService.Settings.BackgroundMode)
+                {
+                    Application.Current.MainWindow?.Hide();
+                }
+                else
+                {
+                    Application.Current.Shutdown();
+                }
             }
         }
         catch (Exception ex)
@@ -218,35 +313,30 @@ public partial class MainWindowViewModel : ObservableObject
         await _steamService.ForgetAccount(accountVm.Model.SteamId64, cancellationToken);
         Accounts.Remove(accountVm);
         StatusMessage = $"Forgot {accountVm.AccountName}";
+        UpdateHasNoMatchingAccounts();
     }
 
     [RelayCommand]
     private void OpenGameData(SteamAccountViewModel? accountVm)
     {
-        if (accountVm == null)
-        {
-            return;
-        }
+        if (accountVm == null) return;
 
         try
         {
             var steamPath = _registryHelper.GetSteamPath();
-
             if (string.IsNullOrEmpty(steamPath))
             {
                 StatusMessage = "Steam path not found.";
                 return;
             }
 
-            // Normalize path (SteamPath in registry often uses forward slashes)
             steamPath = steamPath.Replace('/', Path.DirectorySeparatorChar);
-
             var id32 = new SteamId(accountVm.Model.SteamId64).Id32;
             var path = Path.Combine(steamPath, "userdata", id32);
 
             if (Directory.Exists(path))
             {
-                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+                _processLauncher.OpenFolder(path);
             }
             else
             {
@@ -262,40 +352,11 @@ public partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void CreateShortcut(SteamAccountViewModel? accountVm)
     {
-        if (accountVm == null)
-        {
-            return;
-        }
+        if (accountVm == null) return;
 
         try
         {
-            var exePath = Environment.ProcessPath;
-            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
-            var shortcutPath = Path.Combine(desktop, $"Switch to {accountVm.AccountName}.lnk");
-
-            var iconPath = _imageCache.GetCachedIconPath(accountVm.Model.SteamId64);
-            if (iconPath == null)
-            {
-                var avatarPath = Path.Combine(_appDataService.GetCachePath(Constants.AvatarsFolderName),
-                    $"{accountVm.Model.SteamId64}.jpg");
-                if (File.Exists(avatarPath))
-                {
-                    var newIconPath = Path.ChangeExtension(avatarPath, ".ico");
-                    _iconHelper.CreateIconFromImage(avatarPath, newIconPath);
-                    if (File.Exists(newIconPath))
-                    {
-                        iconPath = newIconPath;
-                    }
-                }
-            }
-
-            _shortcutHelper.CreateShortcut(
-                shortcutPath,
-                exePath!,
-                $"--switch {accountVm.Model.SteamId64}",
-                $"Switch to {accountVm.AccountName}",
-                iconPath ?? "");
-
+            _accountShortcutService.CreateAccountDesktopShortcut(accountVm.Model);
             StatusMessage = "Shortcut created on Desktop.";
         }
         catch (Exception ex)
@@ -307,50 +368,38 @@ public partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void CopySteamId64(SteamAccountViewModel? accountVm)
     {
-        if (accountVm == null)
-        {
-            return;
-        }
+        if (accountVm == null) return;
 
-        Clipboard.SetText(accountVm.Model.SteamId64);
+        _clipboardService.SetText(accountVm.Model.SteamId64);
         StatusMessage = "Copied SteamID64";
     }
 
     [RelayCommand]
     private void CopySteamId3(SteamAccountViewModel? accountVm)
     {
-        if (accountVm == null)
-        {
-            return;
-        }
+        if (accountVm == null) return;
 
         var conv = new SteamId(accountVm.Model.SteamId64);
-        Clipboard.SetText(conv.Id3);
+        _clipboardService.SetText(conv.Id3);
         StatusMessage = "Copied SteamID3";
     }
 
     [RelayCommand]
     private void CopySteamIdLegacy(SteamAccountViewModel? accountVm)
     {
-        if (accountVm == null)
-        {
-            return;
-        }
+        if (accountVm == null) return;
 
         var conv = new SteamId(accountVm.Model.SteamId64);
-        Clipboard.SetText(conv.Id);
+        _clipboardService.SetText(conv.Id);
         StatusMessage = "Copied SteamID";
     }
 
     [RelayCommand]
     private void CopyProfileLink(SteamAccountViewModel? accountVm)
     {
-        if (accountVm == null)
-        {
-            return;
-        }
+        if (accountVm == null) return;
 
-        Clipboard.SetText($"https://steamcommunity.com/profiles/{accountVm.Model.SteamId64}");
+        _clipboardService.SetText($"https://steamcommunity.com/profiles/{accountVm.Model.SteamId64}");
         StatusMessage = "Copied profile link";
     }
 
@@ -359,14 +408,7 @@ public partial class MainWindowViewModel : ObservableObject
     {
         if (!string.IsNullOrEmpty(UpdateUrl))
         {
-            try
-            {
-                Process.Start(new ProcessStartInfo(UpdateUrl) { UseShellExecute = true });
-            }
-            catch (Exception ex)
-            {
-                StatusMessage = $"Error opening URL: {ex.Message}";
-            }
+            _processLauncher.OpenUrl(UpdateUrl);
         }
     }
 
@@ -377,10 +419,7 @@ public partial class MainWindowViewModel : ObservableObject
         try
         {
             var version = Assembly.GetEntryAssembly()?.GetName().Version?.ToString();
-            if (version == null)
-            {
-                return;
-            }
+            if (version == null) return;
 
             var info = await _updateService.CheckForUpdate(version, cancellationToken);
             if (info.IsAvailable)

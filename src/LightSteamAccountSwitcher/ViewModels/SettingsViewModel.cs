@@ -1,8 +1,12 @@
+using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LightSteamAccountSwitcher.Core.Services;
+using LightSteamAccountSwitcher.Services;
 using LightSteamAccountSwitcher.Steam;
 
 namespace LightSteamAccountSwitcher.ViewModels;
@@ -12,6 +16,7 @@ public partial class SettingsViewModel : ObservableObject
     private readonly ISteamService _steamService;
     private readonly ISettingsService _settingsService;
     private readonly IAppDataService _appDataService;
+    private readonly IBackgroundModeService _backgroundModeService;
 
     [ObservableProperty]
     private bool _autoClose;
@@ -19,18 +24,57 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private bool _forceKillSteam;
 
+    private bool _backgroundMode;
+    private bool _isUpdatingBackgroundMode;
+
+    public bool BackgroundMode
+    {
+        get => _backgroundMode;
+        set
+        {
+            if (SetProperty(ref _backgroundMode, value))
+            {
+                if (!_isUpdatingBackgroundMode && value != _settingsService.Settings.BackgroundMode)
+                {
+                    _ = ToggleBackgroundModeInternal(value);
+                }
+            }
+        }
+    }
+
+    [ObservableProperty]
+    private string _autoCloseLabelText = "Auto-close after switch";
+
     public SettingsViewModel(
         ISteamService steamService,
         ISettingsService settingsService,
-        IAppDataService appDataService)
+        IAppDataService appDataService,
+        IBackgroundModeService backgroundModeService)
     {
         _steamService = steamService;
         _settingsService = settingsService;
         _appDataService = appDataService;
+        _backgroundModeService = backgroundModeService;
 
         _settingsService.Load();
         AutoClose = _settingsService.Settings.AutoClose;
         ForceKillSteam = _settingsService.Settings.ForceKillSteam;
+        _backgroundMode = _settingsService.Settings.BackgroundMode;
+        UpdateAutoCloseLabel();
+    }
+
+    private void UpdateAutoCloseLabel()
+    {
+        AutoCloseLabelText = BackgroundMode ? "Auto-hide after switch" : "Auto-close after switch";
+    }
+
+    private async Task ToggleBackgroundModeInternal(bool newValue)
+    {
+        await _backgroundModeService.ToggleBackgroundMode(newValue);
+        _isUpdatingBackgroundMode = true;
+        BackgroundMode = _settingsService.Settings.BackgroundMode;
+        _isUpdatingBackgroundMode = false;
+        UpdateAutoCloseLabel();
     }
 
     [RelayCommand]
@@ -83,5 +127,11 @@ public partial class SettingsViewModel : ObservableObject
         {
             MessageBox.Show($"Error wiping data: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+    }
+
+    [RelayCommand]
+    private void ExitCompletely()
+    {
+        ((App)Application.Current).ExitCompletely();
     }
 }
