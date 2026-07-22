@@ -5,7 +5,7 @@ using Microsoft.Win32;
 namespace LightSteamAccountSwitcher.Windows;
 
 [SupportedOSPlatform("windows")]
-public class SteamRegistryHelper : ISteamRegistryHelper
+public class SteamRegistryService : ISteamRegistryService
 {
     private const string SteamRegistryPath = @"Software\Valve\Steam";
 

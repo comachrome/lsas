@@ -19,7 +19,7 @@ public class UpdateService : IUpdateService
         {
             var apiUrl = string.Format(Constants.GitHubApiLatestReleaseUrl, Constants.GitHubRepoOwner, Constants.GitHubRepoName);
 
-            var request = new HttpRequestMessage(HttpMethod.Get, apiUrl);
+            using var request = new HttpRequestMessage(HttpMethod.Get, apiUrl);
             request.Headers.UserAgent.Add(new ProductInfoHeaderValue("LightSteamAccountSwitcher", currentVersion));
 
             var response = await _httpClient.SendAsync(request, cancellationToken);

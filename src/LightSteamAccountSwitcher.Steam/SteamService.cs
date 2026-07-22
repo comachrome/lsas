@@ -1,5 +1,9 @@
+using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Xml.Linq;
 using LightSteamAccountSwitcher.Core;
 using LightSteamAccountSwitcher.Core.Models;
@@ -14,26 +18,26 @@ public class SteamService : ISteamService
     private readonly HttpClient _httpClient;
     private readonly IImageCache _imageCache;
     private readonly IVacStatusCache _vacCache;
-    private readonly ISteamRegistryHelper _registryHelper;
-    private readonly ISteamProcessHelper _processHelper;
+    private readonly ISteamRegistryService _registryService;
+    private readonly ISteamProcessService _processService;
 
     public SteamService(
         HttpClient httpClient, 
         IImageCache imageCache, 
         IVacStatusCache vacCache,
-        ISteamRegistryHelper registryHelper,
-        ISteamProcessHelper processHelper)
+        ISteamRegistryService registryService,
+        ISteamProcessService processService)
     {
         _httpClient = httpClient;
         _imageCache = imageCache;
         _vacCache = vacCache;
-        _registryHelper = registryHelper;
-        _processHelper = processHelper;
+        _registryService = registryService;
+        _processService = processService;
     }
 
     private string? GetLoginUsersPath()
     {
-        var steamPath = _registryHelper.GetSteamPath();
+        var steamPath = _registryService.GetSteamPath();
         return string.IsNullOrEmpty(steamPath) ? null : Path.Combine(steamPath, "config", "loginusers.vdf");
     }
 
@@ -181,33 +185,33 @@ public class SteamService : ISteamService
         }
     }
 
-    public async Task SwitchAccount(SteamAccount? account, int personaState, CancellationToken cancellationToken)
+    public async Task SwitchAccount(SteamAccount? account, SteamPersonaState personaState, CancellationToken cancellationToken)
     {
         if (account == null)
         {
             return;
         }
 
-        await _processHelper.CloseSteam(cancellationToken);
+        await _processService.CloseSteam(cancellationToken);
         
         await PatchLoginUsers(account.SteamId64, personaState, cancellationToken);
 
-        if (personaState != -1)
+        if (personaState != SteamPersonaState.Unchanged)
         {
             await SetPersonaState(account.SteamId64, personaState, cancellationToken);
         }
 
-        _registryHelper.SetAutoLoginUser(account.AccountName);
-        _registryHelper.SetRememberPassword(true);
-        _processHelper.StartSteam();
+        _registryService.SetAutoLoginUser(account.AccountName);
+        _registryService.SetRememberPassword(true);
+        _processService.StartSteam();
     }
 
     public async Task StartSteamLogin(CancellationToken cancellationToken)
     {
-        await _processHelper.CloseSteam(cancellationToken);
-        _registryHelper.SetAutoLoginUser(""); // Clear auto login
-        _registryHelper.SetRememberPassword(false);
-        _processHelper.StartSteam();
+        await _processService.CloseSteam(cancellationToken);
+        _registryService.SetAutoLoginUser(""); // Clear auto login
+        _registryService.SetRememberPassword(false);
+        _processService.StartSteam();
     }
 
     public async Task ForgetAccount(string steamId, CancellationToken cancellationToken)
@@ -220,7 +224,7 @@ public class SteamService : ISteamService
 
         try
         {
-            var vdfText = await File.ReadAllTextAsync(path);
+            var vdfText = await File.ReadAllTextAsync(path, cancellationToken);
             var root = VdfConvert.Deserialize(vdfText);
 
             if (root.Value is VObject usersObj && usersObj.Remove(steamId))
@@ -234,7 +238,7 @@ public class SteamService : ISteamService
         }
     }
 
-    private async Task PatchLoginUsers(string targetSteamId, int personaState, CancellationToken cancellationToken)
+    private async Task PatchLoginUsers(string targetSteamId, SteamPersonaState personaState, CancellationToken cancellationToken)
     {
         var path = GetLoginUsersPath();
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
@@ -272,12 +276,12 @@ public class SteamService : ISteamService
                 userDetails["MostRec"] = new VValue("1");
                 userDetails["RememberPassword"] = new VValue("1");
 
-                if (personaState == -1)
+                if (personaState == SteamPersonaState.Unchanged)
                 {
                     continue;
                 }
 
-                var wantsOffline = personaState == 0 ? "1" : "0";
+                var wantsOffline = personaState == SteamPersonaState.Offline ? "1" : "0";
                 userDetails["WantsOfflineMode"] = new VValue(wantsOffline);
                 userDetails["SkipOfflineModeWarning"] = new VValue(wantsOffline);
             }
@@ -290,7 +294,7 @@ public class SteamService : ISteamService
         }
     }
 
-    private async Task SetPersonaState(string steamId64, int state, CancellationToken cancellationToken)
+    private async Task SetPersonaState(string steamId64, SteamPersonaState state, CancellationToken cancellationToken)
     {
         try
         {
@@ -300,7 +304,7 @@ public class SteamService : ISteamService
             }
 
             var id32 = new SteamId(steamId64).Id32;
-            var steamPath = _registryHelper.GetSteamPath();
+            var steamPath = _registryService.GetSteamPath();
             if (string.IsNullOrEmpty(steamPath))
             {
                 return;
@@ -323,7 +327,7 @@ public class SteamService : ISteamService
                 return;
             }
 
-            friendsObj["ePersonaState"] = new VValue(state.ToString());
+            friendsObj["ePersonaState"] = new VValue(((int)state).ToString());
             await File.WriteAllTextAsync(localConfigPath, VdfConvert.Serialize(root), cancellationToken);
         }
         catch (Exception ex)

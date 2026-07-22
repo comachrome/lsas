@@ -11,6 +11,7 @@ using System.Windows.Data;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LightSteamAccountSwitcher.Core;
+using LightSteamAccountSwitcher.Core.Models;
 using LightSteamAccountSwitcher.Core.Services;
 using LightSteamAccountSwitcher.Services;
 using LightSteamAccountSwitcher.Steam;
@@ -23,7 +24,7 @@ public partial class MainWindowViewModel : ObservableObject
     private readonly ISteamService _steamService;
     private readonly IDialogService _dialogService;
     private readonly IUpdateService _updateService;
-    private readonly ISteamRegistryHelper _registryHelper;
+    private readonly ISteamRegistryService _registryService;
     private readonly ISettingsService _settingsService;
     private readonly IClipboardService _clipboardService;
     private readonly IProcessLauncher _processLauncher;
@@ -53,23 +54,23 @@ public partial class MainWindowViewModel : ObservableObject
     private string _searchText = string.Empty;
 
     [ObservableProperty]
-    private string _selectedSortMode = "Active First";
+    private string _selectedSortMode = AccountSortModeExtensions.ActiveFirstLabel;
 
     [ObservableProperty]
     private bool _hasNoMatchingAccounts;
 
     public ObservableCollection<string> SortModes { get; } = new()
     {
-        "Active First",
-        "Name (A-Z)",
-        "Warnings First"
+        AccountSortModeExtensions.ActiveFirstLabel,
+        AccountSortModeExtensions.NameAscendingLabel,
+        AccountSortModeExtensions.WarningsFirstLabel
     };
 
     public MainWindowViewModel(
         ISteamService steamService,
         IDialogService dialogService,
         IUpdateService updateService,
-        ISteamRegistryHelper registryHelper,
+        ISteamRegistryService registryService,
         ISettingsService settingsService,
         IClipboardService clipboardService,
         IProcessLauncher processLauncher,
@@ -78,7 +79,7 @@ public partial class MainWindowViewModel : ObservableObject
         _steamService = steamService;
         _dialogService = dialogService;
         _updateService = updateService;
-        _registryHelper = registryHelper;
+        _registryService = registryService;
         _settingsService = settingsService;
         _clipboardService = clipboardService;
         _processLauncher = processLauncher;
@@ -114,17 +115,18 @@ public partial class MainWindowViewModel : ObservableObject
     {
         AccountsView.SortDescriptions.Clear();
 
-        switch (SelectedSortMode)
+        var sortMode = AccountSortModeExtensions.FromLabel(SelectedSortMode);
+        switch (sortMode)
         {
-            case "Name (A-Z)":
+            case AccountSortMode.NameAscending:
                 AccountsView.SortDescriptions.Add(new SortDescription(nameof(SteamAccountViewModel.PersonaName), ListSortDirection.Ascending));
                 break;
-            case "Warnings First":
+            case AccountSortMode.WarningsFirst:
                 AccountsView.SortDescriptions.Add(new SortDescription(nameof(SteamAccountViewModel.IsVacBanned), ListSortDirection.Descending));
                 AccountsView.SortDescriptions.Add(new SortDescription(nameof(SteamAccountViewModel.IsLimited), ListSortDirection.Descending));
                 AccountsView.SortDescriptions.Add(new SortDescription(nameof(SteamAccountViewModel.PersonaName), ListSortDirection.Ascending));
                 break;
-            case "Active First":
+            case AccountSortMode.ActiveFirst:
             default:
                 AccountsView.SortDescriptions.Add(new SortDescription(nameof(SteamAccountViewModel.IsActive), ListSortDirection.Descending));
                 AccountsView.SortDescriptions.Add(new SortDescription(nameof(SteamAccountViewModel.PersonaName), ListSortDirection.Ascending));
@@ -160,12 +162,8 @@ public partial class MainWindowViewModel : ObservableObject
 
         try
         {
-            var (activeUser, accounts) = await Task.Run(async () =>
-            {
-                var user = _registryHelper.GetAutoLoginUser();
-                var accs = await _steamService.GetSteamUsers(cancellationToken);
-                return (user, accs);
-            }, cancellationToken);
+            var activeUser = _registryService.GetAutoLoginUser();
+            var accounts = await _steamService.GetSteamUsers(cancellationToken);
 
             foreach (var acc in accounts)
             {
@@ -181,19 +179,7 @@ public partial class MainWindowViewModel : ObservableObject
             StatusMessage = $"Loaded {Accounts.Count} accounts.";
             ApplySorting();
 
-            _ = Task.Run(async () =>
-            {
-                foreach (var accVm in Accounts)
-                {
-                    await _steamService.EnrichAccountInfo(accVm.Model, CancellationToken.None);
-                    Application.Current.Dispatcher.Invoke(() => 
-                    {
-                        accVm.RefreshFromModel();
-                        accVm.IsLoading = false;
-                        ApplySorting();
-                    });
-                }
-            });
+            _ = EnrichAccountsAsync(cancellationToken);
         }
         catch (Exception ex)
         {
@@ -203,6 +189,23 @@ public partial class MainWindowViewModel : ObservableObject
         {
             IsLoading = false;
             UpdateHasNoMatchingAccounts();
+        }
+    }
+
+    private async Task EnrichAccountsAsync(CancellationToken cancellationToken)
+    {
+        var accountsList = Accounts.ToList();
+        foreach (var accVm in accountsList)
+        {
+            if (cancellationToken.IsCancellationRequested) break;
+
+            await _steamService.EnrichAccountInfo(accVm.Model, cancellationToken);
+            Application.Current.Dispatcher.Invoke(() => 
+            {
+                accVm.RefreshFromModel();
+                accVm.IsLoading = false;
+                ApplySorting();
+            });
         }
     }
 
@@ -221,28 +224,28 @@ public partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private async Task SwitchAccount(SteamAccountViewModel accountVm, CancellationToken cancellationToken)
     {
-        await SwitchWithState(accountVm, 1, cancellationToken);
+        await SwitchWithState(accountVm, SteamPersonaState.Online, cancellationToken);
     }
 
     [RelayCommand]
     private async Task SwitchOnline(SteamAccountViewModel accountVm, CancellationToken cancellationToken)
     {
-        await SwitchWithState(accountVm, 1, cancellationToken);
+        await SwitchWithState(accountVm, SteamPersonaState.Online, cancellationToken);
     }
 
     [RelayCommand]
     private async Task SwitchInvisible(SteamAccountViewModel accountVm, CancellationToken cancellationToken)
     {
-        await SwitchWithState(accountVm, 7, cancellationToken);
+        await SwitchWithState(accountVm, SteamPersonaState.Invisible, cancellationToken);
     }
 
     [RelayCommand]
     private async Task SwitchOffline(SteamAccountViewModel accountVm, CancellationToken cancellationToken)
     {
-        await SwitchWithState(accountVm, 0, cancellationToken);
+        await SwitchWithState(accountVm, SteamPersonaState.Offline, cancellationToken);
     }
 
-    private async Task SwitchWithState(SteamAccountViewModel? accountVm, int state, CancellationToken cancellationToken)
+    private async Task SwitchWithState(SteamAccountViewModel? accountVm, SteamPersonaState state, CancellationToken cancellationToken)
     {
         if (accountVm == null)
         {
@@ -323,7 +326,7 @@ public partial class MainWindowViewModel : ObservableObject
 
         try
         {
-            var steamPath = _registryHelper.GetSteamPath();
+            var steamPath = _registryService.GetSteamPath();
             if (string.IsNullOrEmpty(steamPath))
             {
                 StatusMessage = "Steam path not found.";
@@ -428,9 +431,9 @@ public partial class MainWindowViewModel : ObservableObject
                 IsUpdateAvailable = true;
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Fail silently
+            Logger.Error($"Error checking for updates: {ex.Message}");
         }
     }
 }

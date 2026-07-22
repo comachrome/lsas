@@ -1,6 +1,6 @@
 namespace LightSteamAccountSwitcher.Windows;
 
-public interface IStartupHelper
+public interface IStartupService
 {
     bool SetStartup(bool enable);
     bool IsStartupEnabled();

@@ -10,19 +10,19 @@ namespace LightSteamAccountSwitcher.Services;
 public class BackgroundModeService : IBackgroundModeService
 {
     private readonly ISettingsService _settingsService;
-    private readonly IStartupHelper _startupHelper;
+    private readonly IStartupService _startupService;
 
-    public BackgroundModeService(ISettingsService settingsService, IStartupHelper startupHelper)
+    public BackgroundModeService(ISettingsService settingsService, IStartupService startupService)
     {
         _settingsService = settingsService;
-        _startupHelper = startupHelper;
+        _startupService = startupService;
     }
 
     public async Task<bool> ToggleBackgroundMode(bool enable)
     {
         if (enable)
         {
-            if (!_startupHelper.IsInstalledToAppData())
+            if (!_startupService.IsInstalledToAppData())
             {
                 var result = MessageBox.Show(
                     "To enable Background Mode reliably, the app will move itself to your AppData folder, create a shortcut here, and restart in the background.\n\nProceed?",
@@ -36,7 +36,7 @@ public class BackgroundModeService : IBackgroundModeService
                     _settingsService.Settings.OriginalExePath = Environment.ProcessPath ?? string.Empty;
                     await _settingsService.Save(CancellationToken.None);
 
-                    if (_startupHelper.InstallAndRestart())
+                    if (_startupService.InstallAndRestart())
                     {
                         ((App)Application.Current).ExitCompletely();
                         return true;
@@ -48,7 +48,7 @@ public class BackgroundModeService : IBackgroundModeService
             {
                 _settingsService.Settings.BackgroundMode = true;
                 await _settingsService.Save(CancellationToken.None);
-                _startupHelper.SetStartup(true);
+                _startupService.SetStartup(true);
                 Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 UpdateTrayIconStateOnMainWindow();
                 return true;
@@ -59,20 +59,20 @@ public class BackgroundModeService : IBackgroundModeService
             _settingsService.Settings.BackgroundMode = false;
             await _settingsService.Save(CancellationToken.None);
 
-            if (_startupHelper.IsInstalledToAppData() && !string.IsNullOrEmpty(_settingsService.Settings.OriginalExePath))
+            if (_startupService.IsInstalledToAppData() && !string.IsNullOrEmpty(_settingsService.Settings.OriginalExePath))
             {
                 var targetPath = _settingsService.Settings.OriginalExePath;
                 _settingsService.Settings.OriginalExePath = string.Empty;
                 await _settingsService.Save(CancellationToken.None);
 
-                if (_startupHelper.UninstallAndRestart(targetPath))
+                if (_startupService.UninstallAndRestart(targetPath))
                 {
                     ((App)Application.Current).ExitCompletely();
                     return true;
                 }
             }
 
-            _startupHelper.SetStartup(false);
+            _startupService.SetStartup(false);
             Application.Current.ShutdownMode = ShutdownMode.OnMainWindowClose;
             UpdateTrayIconStateOnMainWindow();
             return true;

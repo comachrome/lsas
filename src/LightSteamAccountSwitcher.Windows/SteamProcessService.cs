@@ -1,20 +1,23 @@
+using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.Versioning;
+using System.Threading;
+using System.Threading.Tasks;
 using LightSteamAccountSwitcher.Core;
-
 using LightSteamAccountSwitcher.Core.Services;
 
 namespace LightSteamAccountSwitcher.Windows;
 
-public class SteamProcessHelper : ISteamProcessHelper
+public class SteamProcessService : ISteamProcessService
 {
-    private readonly ISteamRegistryHelper _registryHelper;
+    private readonly ISteamRegistryService _registryService;
     private readonly ISettingsService _settingsService;
 
-    public SteamProcessHelper(ISteamRegistryHelper registryHelper, ISettingsService settingsService)
+    public SteamProcessService(ISteamRegistryService registryService, ISettingsService settingsService)
     {
-        _registryHelper = registryHelper;
+        _registryService = registryService;
         _settingsService = settingsService;
     }
 
@@ -40,14 +43,14 @@ public class SteamProcessHelper : ISteamProcessHelper
                     Logger.Error($"Error force killing Steam process: {ex.Message}");
                 }
             }
-            
+
             // Allow a tiny delay for OS to clean up handles before we overwrite VDF files
             await Task.Delay(200, cancellationToken);
             return;
         }
 
         // Send graceful shutdown command instead of CloseMainWindow (which just minimizes to tray)
-        var steamPath = _registryHelper.GetSteamPath();
+        var steamPath = _registryService.GetSteamPath();
         if (!string.IsNullOrEmpty(steamPath))
         {
             var exePath = Path.Combine(steamPath, "steam.exe");
@@ -93,7 +96,7 @@ public class SteamProcessHelper : ISteamProcessHelper
     [SupportedOSPlatform("windows")]
     public void StartSteam(string args = "")
     {
-        var steamPath = _registryHelper.GetSteamPath();
+        var steamPath = _registryService.GetSteamPath();
         if (string.IsNullOrEmpty(steamPath))
         {
             return;

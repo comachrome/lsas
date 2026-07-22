@@ -13,21 +13,24 @@ public class AccountShortcutService : IAccountShortcutService
     private readonly ISettingsService _settingsService;
     private readonly IAppDataService _appDataService;
     private readonly IImageCache _imageCache;
-    private readonly IIconHelper _iconHelper;
-    private readonly IShortcutHelper _shortcutHelper;
+    private readonly IIconService _iconService;
+    private readonly IShortcutService _shortcutService;
+    private readonly IStartupService _startupService;
 
     public AccountShortcutService(
         ISettingsService settingsService,
         IAppDataService appDataService,
         IImageCache imageCache,
-        IIconHelper iconHelper,
-        IShortcutHelper shortcutHelper)
+        IIconService iconService,
+        IShortcutService shortcutService,
+        IStartupService startupService)
     {
         _settingsService = settingsService;
         _appDataService = appDataService;
         _imageCache = imageCache;
-        _iconHelper = iconHelper;
-        _shortcutHelper = shortcutHelper;
+        _iconService = iconService;
+        _shortcutService = shortcutService;
+        _startupService = startupService;
     }
 
     public void CreateAccountDesktopShortcut(SteamAccount account)
@@ -35,8 +38,7 @@ public class AccountShortcutService : IAccountShortcutService
         if (account == null) return;
 
         var exePath = Environment.ProcessPath;
-        var startupHelper = new StartupHelper();
-        if (_settingsService.Settings.BackgroundMode || startupHelper.IsInstalledToAppData())
+        if (_settingsService.Settings.BackgroundMode || _startupService.IsInstalledToAppData())
         {
             var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             exePath = Path.Combine(localAppData, "LightSteamAccountSwitcher", "LightSteamAccountSwitcher.exe");
@@ -52,7 +54,7 @@ public class AccountShortcutService : IAccountShortcutService
             if (File.Exists(avatarPath))
             {
                 var newIconPath = Path.ChangeExtension(avatarPath, ".ico");
-                _iconHelper.CreateIconFromImage(avatarPath, newIconPath);
+                _iconService.CreateIconFromImage(avatarPath, newIconPath);
                 if (File.Exists(newIconPath))
                 {
                     iconPath = newIconPath;
@@ -60,7 +62,7 @@ public class AccountShortcutService : IAccountShortcutService
             }
         }
 
-        _shortcutHelper.CreateShortcut(
+        _shortcutService.CreateShortcut(
             shortcutPath,
             exePath!,
             $"--switch {account.SteamId64}",

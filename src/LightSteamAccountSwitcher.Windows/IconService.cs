@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -5,7 +6,7 @@ using LightSteamAccountSwitcher.Core;
 
 namespace LightSteamAccountSwitcher.Windows;
 
-public class IconHelper : IIconHelper
+public class IconService : IIconService
 {
     public void CreateIconFromImage(string inputPath, string outputPath)
     {

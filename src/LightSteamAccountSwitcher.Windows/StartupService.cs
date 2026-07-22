@@ -4,7 +4,7 @@ using Microsoft.Win32;
 
 namespace LightSteamAccountSwitcher.Windows;
 
-public class StartupHelper : IStartupHelper
+public class StartupService : IStartupService
 {
     private const string AppName = "LightSteamAccountSwitcher";
     private const string RegistryKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
@@ -18,13 +18,12 @@ public class StartupHelper : IStartupHelper
 
             if (enable)
             {
-                var targetExePath = Environment.ProcessPath;
-                if (IsInstalledToAppData())
-                {
-                    var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                    targetExePath = Path.Combine(localAppData, AppName, $"{AppName}.exe");
-                }
-                
+                var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                var appDataExePath = Path.Combine(localAppData, AppName, $"{AppName}.exe");
+
+                // Prefer AppData path if file exists there, or fallback to current process path
+                var targetExePath = File.Exists(appDataExePath) ? appDataExePath : (Environment.ProcessPath ?? appDataExePath);
+
                 if (!string.IsNullOrEmpty(targetExePath))
                 {
                     key.SetValue(AppName, $"\"{targetExePath}\" --background");
@@ -95,8 +94,8 @@ public class StartupHelper : IStartupHelper
                 if (!string.IsNullOrEmpty(originalDir))
                 {
                     var shortcutPath = Path.Combine(originalDir, $"{AppName}.lnk");
-                    var shortcutHelper = new ShortcutHelper();
-                    shortcutHelper.CreateShortcut(shortcutPath, appDataExePath, "", $"Launch {AppName}");
+                    var shortcutService = new ShortcutService();
+                    shortcutService.CreateShortcut(shortcutPath, appDataExePath, "", $"Launch {AppName}");
                 }
             }
             catch (Exception ex)
@@ -104,8 +103,13 @@ public class StartupHelper : IStartupHelper
                 System.Diagnostics.Debug.WriteLine($"Failed to create shortcut: {ex.Message}");
             }
 
-            SetStartup(true);
+            // Register AppData exe path in Windows Registry startup
+            using (var key = Registry.CurrentUser.OpenSubKey(RegistryKey, true))
+            {
+                key?.SetValue(AppName, $"\"{appDataExePath}\" --background");
+            }
 
+            // Restart app in AppData (unhidden, so user sees app open)
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
                 FileName = appDataExePath,
@@ -121,11 +125,12 @@ public class StartupHelper : IStartupHelper
             return false;
         }
     }
+
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
     private static extern bool MoveFileEx(string lpExistingFileName, string? lpNewFileName, int dwFlags);
     private const int MOVEFILE_DELAY_UNTIL_REBOOT = 0x4;
 
-    public void ScheduleDeleteOnReboot(string filePath)
+    public static void ScheduleDeleteOnReboot(string filePath)
     {
         try
         {
@@ -139,6 +144,8 @@ public class StartupHelper : IStartupHelper
             System.Diagnostics.Debug.WriteLine($"Failed to schedule delete on reboot: {ex.Message}");
         }
     }
+
+    void IStartupService.ScheduleDeleteOnReboot(string filePath) => ScheduleDeleteOnReboot(filePath);
 
     public bool UninstallAndRestart(string targetExePath)
     {

@@ -1,6 +1,6 @@
 namespace LightSteamAccountSwitcher.Windows;
 
-public interface ISteamRegistryHelper
+public interface ISteamRegistryService
 {
     string? GetSteamPath();
     string? GetAutoLoginUser();

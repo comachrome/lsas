@@ -1,6 +1,6 @@
 namespace LightSteamAccountSwitcher.Windows;
 
-public interface IIconHelper
+public interface IIconService
 {
     void CreateIconFromImage(string inputPath, string outputPath);
 }

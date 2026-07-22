@@ -3,7 +3,6 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
-using LightSteamAccountSwitcher.Core.Services;
 using LightSteamAccountSwitcher.ViewModels;
 using LightSteamAccountSwitcher.Windows;
 
@@ -16,16 +15,6 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Loaded += async (s, e) =>
-        {
-            UpdateTrayIconState();
-
-            if (DataContext is MainWindowViewModel vm)
-            {
-                var token = ((App)Application.Current).AppShutdownToken;
-                await vm.LoadAccounts(token);
-            }
-        };
     }
 
     public void UpdateTrayIconState()
@@ -44,6 +33,12 @@ public partial class MainWindow : Window
         {
             if (_trayIconHelper != null)
             {
+                var hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd != IntPtr.Zero)
+                {
+                    var hwndSource = HwndSource.FromHwnd(hwnd);
+                    hwndSource?.RemoveHook(_trayIconHelper.ProcessWindowMessage);
+                }
                 _trayIconHelper.Dispose();
                 _trayIconHelper = null;
             }
@@ -54,7 +49,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            var hwnd = new WindowInteropHelper(this).Handle;
+            var hwnd = new WindowInteropHelper(this).EnsureHandle();
             if (hwnd == IntPtr.Zero) return;
 
             var hwndSource = HwndSource.FromHwnd(hwnd);
@@ -79,11 +74,19 @@ public partial class MainWindow : Window
         }
     }
 
-    private void RestoreWindow()
+    public void RestoreWindow()
     {
         Show();
-        WindowState = WindowState.Normal;
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+        else if (WindowState != WindowState.Normal)
+        {
+            WindowState = WindowState.Normal;
+        }
         Activate();
+        Focus();
     }
 
     private void ShowTrayContextMenu()
