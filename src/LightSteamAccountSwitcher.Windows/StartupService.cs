@@ -1,11 +1,18 @@
 using System;
 using System.IO;
+using LightSteamAccountSwitcher.Core;
 using Microsoft.Win32;
 
 namespace LightSteamAccountSwitcher.Windows;
 
 public class StartupService : IStartupService
 {
+    /// <summary>
+    /// Command-line switch for the helper process that removes the AppData folder
+    /// after the main (installed) instance has exited. Followed by the PID to wait for.
+    /// </summary>
+    public const string CleanupArgument = "--cleanup-appdata";
+
     private const string AppName = "LightSteamAccountSwitcher";
     private const string RegistryKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
 
@@ -156,45 +163,86 @@ public class StartupService : IStartupService
 
             SetStartup(false);
 
-            if (string.IsNullOrEmpty(targetExePath))
+            if (!RestoreExecutable(targetExePath))
+            {
+                return false;
+            }
+
+            // Start restored exe with --delete-old "currentExePath"
+            using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = targetExePath,
+                Arguments = $"--delete-old \"{currentExePath}\"",
+                UseShellExecute = true
+            });
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("Failed to uninstall and restart", ex);
+        }
+
+        return false;
+    }
+
+    public bool RestoreExecutable(string targetExePath)
+    {
+        try
+        {
+            var currentExePath = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(currentExePath) || string.IsNullOrEmpty(targetExePath))
             {
                 return false;
             }
 
             var targetDir = Path.GetDirectoryName(targetExePath);
-            if (!string.IsNullOrEmpty(targetDir) && Directory.Exists(targetDir))
+            if (string.IsNullOrEmpty(targetDir) || !Directory.Exists(targetDir))
             {
-                // Delete shortcut if present
-                var shortcutPath = Path.Combine(targetDir, $"{AppName}.lnk");
-                if (File.Exists(shortcutPath))
-                {
-                    try
-                    {
-                        File.Delete(shortcutPath);
-                        ShellNotifyHelper.NotifyFileDeleted(shortcutPath);
-                    }
-                    catch { }
-                }
-
-                // Copy AppData exe back to targetExePath
-                File.Copy(currentExePath, targetExePath, true);
-
-                // Start restored exe with --delete-old "currentExePath"
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = targetExePath,
-                    Arguments = $"--delete-old \"{currentExePath}\"",
-                    UseShellExecute = true
-                });
-
-                return true;
+                return false;
             }
+
+            // Remove the launcher shortcut created by InstallAndRestart
+            var shortcutPath = Path.Combine(targetDir, $"{AppName}.lnk");
+            if (File.Exists(shortcutPath))
+            {
+                try
+                {
+                    File.Delete(shortcutPath);
+                    ShellNotifyHelper.NotifyFileDeleted(shortcutPath);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn($"Could not delete shortcut {shortcutPath}: {ex.Message}");
+                }
+            }
+
+            File.Copy(currentExePath, targetExePath, true);
+            return true;
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"Failed to uninstall and restart: {ex.Message}");
+            Logger.Error($"Failed to restore executable to {targetExePath}", ex);
+            return false;
         }
+    }
 
-        return false;
+    public bool StartAppDataCleanup(string helperExePath)
+    {
+        try
+        {
+            using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = helperExePath,
+                Arguments = $"{CleanupArgument} {Environment.ProcessId}",
+                UseShellExecute = true
+            });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("Failed to start AppData cleanup helper", ex);
+            return false;
+        }
     }
 }

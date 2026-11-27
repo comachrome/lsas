@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Xml.Linq;
 using LightSteamAccountSwitcher.Core;
 using LightSteamAccountSwitcher.Core.Models;
+using LightSteamAccountSwitcher.Core.Utils;
 using LightSteamAccountSwitcher.Windows;
 using VdfSerializer;
 using VdfSerializer.Linq;
@@ -229,7 +230,7 @@ public class SteamService : ISteamService
 
             if (root.Value is VObject usersObj && usersObj.Remove(steamId))
             {
-                await File.WriteAllTextAsync(path, root.ToString(), cancellationToken);
+                await WriteVdf(path, root, cancellationToken);
             }
         }
         catch (Exception ex)
@@ -286,7 +287,7 @@ public class SteamService : ISteamService
                 userDetails["SkipOfflineModeWarning"] = new VValue(wantsOffline);
             }
 
-            await File.WriteAllTextAsync(path, root.ToString(), cancellationToken);
+            await WriteVdf(path, root, cancellationToken);
         }
         catch (Exception ex)
         {
@@ -328,13 +329,33 @@ public class SteamService : ISteamService
             }
 
             friendsObj["ePersonaState"] = new VValue(((int)state).ToString());
-            await File.WriteAllTextAsync(localConfigPath, VdfConvert.Serialize(root), cancellationToken);
+            await WriteVdf(localConfigPath, root, cancellationToken);
         }
         catch (Exception ex)
         {
-            Logger.Error($"Error setting persona state: {ex.Message}");
+            Logger.Error($"Error setting persona state: {ex}");
         }
     }
+
+    /// <summary>
+    /// Writes a Steam-owned VDF file safely: the serialized text is re-parsed and checked
+    /// against the source tree before anything touches the disk, the write is atomic,
+    /// and the previous version is kept as a <c>.lsas.bak</c> backup next to the file.
+    /// </summary>
+    private static async Task WriteVdf(string path, VProperty root, CancellationToken cancellationToken)
+    {
+        var text = VdfConvert.Serialize(root);
+
+        var reparsed = VdfConvert.Deserialize(text);
+        if (reparsed.Key != root.Key || CountChildren(reparsed.Value) != CountChildren(root.Value))
+        {
+            throw new InvalidDataException($"Serialized VDF for '{path}' failed round-trip validation; file left untouched.");
+        }
+
+        await SafeFile.WriteAllText(path, text, keepBackup: true, cancellationToken);
+    }
+
+    private static int CountChildren(VToken token) => token is VObject obj ? obj.Count : 0;
 
     public async Task ClearCache(CancellationToken cancellationToken)
     {

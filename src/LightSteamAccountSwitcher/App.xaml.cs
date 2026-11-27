@@ -41,6 +41,13 @@ public partial class App : Application
 
         SessionEnding += (s, ev) => IsShuttingDown = true;
 
+        // Helper mode spawned by "Wipe Data": no UI, no mutex, no services (Logger would recreate the folder).
+        if (e.Args.Length >= 2 && e.Args[0] == StartupService.CleanupArgument)
+        {
+            RunAppDataCleanup(e.Args[1]);
+            return;
+        }
+
         HandleOldVersionCleanup(e.Args);
 
         if (!AcquireMutex())
@@ -114,6 +121,66 @@ public partial class App : Application
         });
     }
 
+    /// <summary>
+    /// Waits for the wiped (AppData-installed) instance to exit, then removes its AppData folder.
+    /// The folder path is computed here rather than taken from the command line, so this mode
+    /// can never be pointed at an arbitrary directory.
+    /// </summary>
+    private void RunAppDataCleanup(string parentPidArg)
+    {
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                var appDataPath = Path.Combine(localAppData, Constants.AppDataFolderName);
+
+                // Never delete the folder this helper itself runs from.
+                var selfDir = Path.GetDirectoryName(Environment.ProcessPath) ?? string.Empty;
+                if (string.Equals(Path.GetFullPath(selfDir).TrimEnd('\\'), Path.GetFullPath(appDataPath).TrimEnd('\\'),
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                if (int.TryParse(parentPidArg, out var parentPid))
+                {
+                    try
+                    {
+                        using var parent = System.Diagnostics.Process.GetProcessById(parentPid);
+                        parent.WaitForExit(TimeSpan.FromSeconds(30));
+                    }
+                    catch (ArgumentException)
+                    {
+                        // Parent already exited
+                    }
+                }
+
+                for (var attempt = 0; attempt < 50 && Directory.Exists(appDataPath); attempt++)
+                {
+                    try
+                    {
+                        Directory.Delete(appDataPath, recursive: true);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        Thread.Sleep(200);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"AppData cleanup failed: {ex}");
+            }
+            finally
+            {
+                Dispatcher.Invoke(Shutdown);
+            }
+        });
+    }
+
     private MainWindowViewModel CreateMainWindowViewModel(IStartupService startupService)
     {
         _httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
@@ -139,10 +206,11 @@ public partial class App : Application
         IProcessLauncher processLauncher = new ProcessLauncher();
         IAccountShortcutService accountShortcutService = new AccountShortcutService(settingsService, appDataService, imageCache, iconService, shortcutService, startupService);
         IBackgroundModeService backgroundModeService = new BackgroundModeService(settingsService, startupService);
+        IDataWipeService dataWipeService = new DataWipeService(appDataService, settingsService, startupService);
 
         IDialogService dialogService = new DialogService(
             () => new AboutViewModel(processLauncher),
-            () => new SettingsViewModel(_steamService, settingsService, appDataService, backgroundModeService)
+            () => new SettingsViewModel(_steamService, settingsService, backgroundModeService, dataWipeService)
         );
 
         return new MainWindowViewModel(

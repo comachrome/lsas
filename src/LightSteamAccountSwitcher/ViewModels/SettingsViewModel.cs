@@ -15,8 +15,8 @@ public partial class SettingsViewModel : ObservableObject
 {
     private readonly ISteamService _steamService;
     private readonly ISettingsService _settingsService;
-    private readonly IAppDataService _appDataService;
     private readonly IBackgroundModeService _backgroundModeService;
+    private readonly IDataWipeService _dataWipeService;
 
     [ObservableProperty]
     private bool _autoClose;
@@ -48,13 +48,13 @@ public partial class SettingsViewModel : ObservableObject
     public SettingsViewModel(
         ISteamService steamService,
         ISettingsService settingsService,
-        IAppDataService appDataService,
-        IBackgroundModeService backgroundModeService)
+        IBackgroundModeService backgroundModeService,
+        IDataWipeService dataWipeService)
     {
         _steamService = steamService;
         _settingsService = settingsService;
-        _appDataService = appDataService;
         _backgroundModeService = backgroundModeService;
+        _dataWipeService = dataWipeService;
 
         _settingsService.Load();
         AutoClose = _settingsService.Settings.AutoClose;
@@ -103,7 +103,8 @@ public partial class SettingsViewModel : ObservableObject
     private void WipeData()
     {
         var result = MessageBox.Show(
-            "Are you sure you want to delete ALL application data and exit? This cannot be undone.",
+            "Are you sure you want to delete ALL application data (settings, cache, logs), " +
+            "disable autostart and exit? This cannot be undone.",
             "Wipe Data",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning);
@@ -113,20 +114,21 @@ public partial class SettingsViewModel : ObservableObject
             return;
         }
 
-        try
-        {
-            var appData = _appDataService.GetAppDataPath();
-            if (Directory.Exists(appData))
-            {
-                Directory.Delete(appData, true);
-            }
+        var wipe = _dataWipeService.WipeAll();
 
-            Application.Current.Shutdown();
-        }
-        catch (Exception ex)
+        var (message, icon) = wipe.Outcome switch
         {
-            MessageBox.Show($"Error wiping data: {ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
+            DataWipeOutcome.RestoredToOriginalLocation =>
+                ($"All data has been deleted. The app was moved back to:\n{wipe.ExecutablePath}", MessageBoxImage.Information),
+            DataWipeOutcome.ExecutableKept =>
+                ($"All data has been deleted. The original app location is unknown, so the executable was kept at:\n{wipe.ExecutablePath}\n\nYou can delete it manually after exit.", MessageBoxImage.Information),
+            DataWipeOutcome.Partial =>
+                ("Some files could not be deleted (they may be in use). The rest of the data has been removed.", MessageBoxImage.Warning),
+            _ => ("All data has been deleted.", MessageBoxImage.Information)
+        };
+
+        MessageBox.Show(message, "Wipe Data", MessageBoxButton.OK, icon);
+        ((App)Application.Current).ExitCompletely();
     }
 
     [RelayCommand]
