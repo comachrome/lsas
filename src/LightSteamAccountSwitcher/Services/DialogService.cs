@@ -29,4 +29,14 @@ public class DialogService : IDialogService
         settingsWindow.Owner = Application.Current.MainWindow;
         settingsWindow.ShowDialog();
     }
+
+    public bool Confirm(string message, string title)
+    {
+        var owner = Application.Current.MainWindow;
+        var result = owner is { IsVisible: true }
+            ? MessageBox.Show(owner, message, title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No)
+            : MessageBox.Show(message, title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+
+        return result == MessageBoxResult.Yes;
+    }
 }

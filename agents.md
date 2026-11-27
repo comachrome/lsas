@@ -29,7 +29,7 @@ dotnet publish src/LightSteamAccountSwitcher/LightSteamAccountSwitcher.csproj -c
 
 ## Code Style & Conventions
 
-* **Language**: C# targeting `.NET 10.0` with `<Nullable>enable</Nullable>` and `<ImplicitUsings>enable</ImplicitUsings>`.
+* **Language**: C# targeting `.NET 11.0` with `<Nullable>enable</Nullable>` and `<ImplicitUsings>enable</ImplicitUsings>`.
 * **Architecture**: Strictly MVVM (Model-View-ViewModel) utilizing `CommunityToolkit.Mvvm`.
 * **Naming**: Standard C# conventions (PascalCase for classes/methods/properties, camelCase for locals).
 * > TODO: Define formal lint config, `.editorconfig`, code formatting rules, and commit-message templates.

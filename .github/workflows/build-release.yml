@@ -21,8 +21,7 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: '10.0.x'
-        dotnet-quality: 'preview'
+        dotnet-version: '11.0.x'
 
     - name: Get Version
       id: get_version
@@ -51,23 +50,20 @@ jobs:
         echo "Detected Version: $ver"
         echo "version=$ver" >> $env:GITHUB_OUTPUT
 
-    - name: Check and Tag
+    - name: Check Tag
       id: tag_check
       shell: bash
       env:
         VERSION: ${{ steps.get_version.outputs.version }}
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         TAG="v$VERSION"
+        # Only check here: the tag is created by the release step, after a successful build,
+        # so a failed publish never leaves an orphan tag that would block the next run.
         if git rev-parse "$TAG" >/dev/null 2>&1; then
           echo "Tag $TAG already exists. Skipping release."
           echo "new_tag=false" >> "$GITHUB_OUTPUT"
         else
-          echo "Tag $TAG does not exist. Creating..."
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag "$TAG"
-          git push origin "$TAG"
+          echo "Tag $TAG does not exist. Building release."
           echo "new_tag=true" >> "$GITHUB_OUTPUT"
         fi
 
@@ -85,18 +81,17 @@ jobs:
       id: changelog
       shell: bash
       run: |
-        TAG="v${{ steps.get_version.outputs.version }}"
-        # Find the tag before the current one
-        PREV_TAG=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || echo "")
-        
+        # The new tag does not exist yet, so the nearest tag reachable from HEAD is the previous release
+        PREV_TAG=$(git describe --tags --abbrev=0 HEAD 2>/dev/null || echo "")
+
         if [ -z "$PREV_TAG" ]; then
-          echo "No previous tag found. Summarizing all commits up to $TAG."
-          SUMMARY=$(git log --pretty=format:"- %s (%h)" --no-merges "$TAG")
+          echo "No previous tag found. Summarizing all commits up to HEAD."
+          SUMMARY=$(git log --pretty=format:"- %s (%h)" --no-merges HEAD)
         else
-          echo "Summarizing commits between $PREV_TAG and $TAG"
-          SUMMARY=$(git log "$PREV_TAG..$TAG" --pretty=format:"- %s (%h)" --no-merges)
+          echo "Summarizing commits between $PREV_TAG and HEAD"
+          SUMMARY=$(git log "$PREV_TAG..HEAD" --pretty=format:"- %s (%h)" --no-merges)
         fi
-        
+
         echo "summary<<EOF" >> "$GITHUB_OUTPUT"
         echo "$SUMMARY" >> "$GITHUB_OUTPUT"
         echo "EOF" >> "$GITHUB_OUTPUT"
@@ -105,7 +100,9 @@ jobs:
       if: steps.tag_check.outputs.new_tag == 'true'
       uses: softprops/action-gh-release@v2
       with:
+        # Creates the tag on the built commit only now, after the build succeeded
         tag_name: v${{ steps.get_version.outputs.version }}
+        target_commitish: ${{ github.sha }}
         name: Release v${{ steps.get_version.outputs.version }}
         files: ./publish/LightSteamAccountSwitcher.exe
         body: |

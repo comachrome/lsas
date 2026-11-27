@@ -21,6 +21,17 @@ public class SteamProcessService : ISteamProcessService
         _settingsService = settingsService;
     }
 
+    public bool IsSteamRunning()
+    {
+        var processes = Process.GetProcessesByName("steam");
+        foreach (var process in processes)
+        {
+            process.Dispose();
+        }
+
+        return processes.Length > 0;
+    }
+
     public async Task CloseSteam(CancellationToken cancellationToken)
     {
         var processes = Process.GetProcessesByName("steam");

@@ -180,8 +180,9 @@ public class SteamService : ISteamService
             account.IsLimited = isLimit;
             account.IsProfileLoaded = true;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
+            // Network errors and HttpClient timeouts are logged; a caller cancellation propagates.
             Logger.Error($"Error fetching profile for {account.AccountName}: {ex.Message}");
         }
     }
@@ -215,28 +216,61 @@ public class SteamService : ISteamService
         _processService.StartSteam();
     }
 
-    public async Task ForgetAccount(string steamId, CancellationToken cancellationToken)
+    public bool IsSteamRunning() => _processService.IsSteamRunning();
+
+    public async Task<bool> ForgetAccount(string steamId, CancellationToken cancellationToken)
     {
         var path = GetLoginUsersPath();
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
         {
-            return;
+            return false;
         }
 
+        // Steam rewrites loginusers.vdf from memory on exit, so editing it while Steam runs is undone.
+        var restartSteam = _processService.IsSteamRunning();
+        if (restartSteam)
+        {
+            await _processService.CloseSteam(cancellationToken);
+        }
+
+        var removed = false;
         try
         {
             var vdfText = await File.ReadAllTextAsync(path, cancellationToken);
             var root = VdfConvert.Deserialize(vdfText);
 
-            if (root.Value is VObject usersObj && usersObj.Remove(steamId))
+            if (root.Value is VObject usersObj &&
+                usersObj.TryGetValue(steamId, out var userNode))
             {
+                var accountName = userNode is VObject details && details.TryGetValue("AccountName", out var nameNode)
+                    ? nameNode.Value<string>()
+                    : null;
+
+                usersObj.Remove(steamId);
                 await WriteVdf(path, root, cancellationToken);
+                removed = true;
+
+                // Don't leave Steam trying to auto-login into an account it no longer remembers.
+                if (!string.IsNullOrEmpty(accountName) &&
+                    string.Equals(_registryService.GetAutoLoginUser(), accountName, StringComparison.OrdinalIgnoreCase))
+                {
+                    _registryService.SetAutoLoginUser("");
+                }
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Logger.Error($"Error forgetting account: {ex}");
         }
+        finally
+        {
+            if (restartSteam)
+            {
+                _processService.StartSteam();
+            }
+        }
+
+        return removed;
     }
 
     private async Task PatchLoginUsers(string targetSteamId, SteamPersonaState personaState, CancellationToken cancellationToken)

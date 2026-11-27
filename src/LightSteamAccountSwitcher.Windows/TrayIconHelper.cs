@@ -25,8 +25,13 @@ public class TrayIconHelper : ITrayIconHelper
     public event EventHandler? TrayIconClicked;
     public event EventHandler? TrayIconRightClicked;
 
+    // Broadcast to all top-level windows when Explorer (and the taskbar) starts again.
+    private static readonly int WM_TASKBARCREATED = RegisterWindowMessage("TaskbarCreated");
+
     private IntPtr _hWnd;
     private bool _isCreated;
+    private bool _wantIcon; // icon requested and not hidden; survives Explorer restarts and early-boot failures
+    private string _tooltipText = string.Empty;
     private const int IconId = 1001;
     private static Icon? _appIcon;
 
@@ -56,10 +61,21 @@ public class TrayIconHelper : ITrayIconHelper
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern bool Shell_NotifyIcon(int dwMessage, ref NOTIFYICONDATA lpData);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int RegisterWindowMessage(string lpString);
+
     public void Initialize(IntPtr windowHandle, string tooltipText)
     {
         _hWnd = windowHandle;
+        _tooltipText = tooltipText;
+        _wantIcon = true;
+        AddIcon();
+    }
+
+    private void AddIcon()
+    {
         var iconHandle = GetAppIconHandle();
+        var tooltipText = _tooltipText;
 
         var nid = new NOTIFYICONDATA
         {
@@ -94,6 +110,7 @@ public class TrayIconHelper : ITrayIconHelper
 
     public void Hide()
     {
+        _wantIcon = false;
         if (!_isCreated) return;
         var nid = new NOTIFYICONDATA
         {
@@ -103,6 +120,7 @@ public class TrayIconHelper : ITrayIconHelper
         };
         Shell_NotifyIcon(NIM_DELETE, ref nid);
         _isCreated = false;
+        _wantIcon = false;
     }
 
     public void ShowBalloon(string title, string text)
@@ -123,6 +141,13 @@ public class TrayIconHelper : ITrayIconHelper
 
     public IntPtr ProcessWindowMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (msg == WM_TASKBARCREATED && WM_TASKBARCREATED != 0 && _wantIcon)
+        {
+            // Explorer restarted and dropped every notification icon: register ours again.
+            AddIcon();
+            return IntPtr.Zero;
+        }
+
         if (msg == WM_TRAYICON && wParam.ToInt32() == IconId)
         {
             var l = lParam.ToInt32();

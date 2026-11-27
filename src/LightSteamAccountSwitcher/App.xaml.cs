@@ -3,6 +3,7 @@ using System.IO;
 using System.IO.Pipes;
 using System.Linq;
 using System.Net.Http;
+using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -21,8 +22,19 @@ public partial class App : Application
     private static HttpClient? _httpClient;
     private readonly CancellationTokenSource _appCts = new();
     private Mutex? _mutex;
-    private const string MutexName = "Global\\LightSteamAccountSwitcher_Mutex";
-    private const string PipeName = "LightSteamAccountSwitcher_Pipe";
+    private bool _ownsMutex;
+
+    // Per-session mutex and per-user pipe: other Windows users on the same machine run their own instance.
+    private const string MutexName = "Local\\LightSteamAccountSwitcher_Mutex";
+    private static readonly string PipeName =
+        "LightSteamAccountSwitcher_" + (WindowsIdentity.GetCurrent().User?.Value ?? Environment.UserName);
+
+    // Names used by v2.0.1 and older; only used to hand over from a still-running old instance.
+    private const string LegacyMutexName = "Global\\LightSteamAccountSwitcher_Mutex";
+    private const string LegacyPipeName = "LightSteamAccountSwitcher_Pipe";
+
+    private static string CurrentVersion =>
+        System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.0.0.0";
     private ISteamService? _steamService;
 
     public CancellationToken AppShutdownToken => _appCts.Token;
@@ -59,6 +71,10 @@ public partial class App : Application
             return;
         }
 
+        RetireLegacyInstance();
+
+        var switchRequest = SwitchRequest.Parse(e.Args);
+
         IStartupService startupService = new StartupService();
         var viewModel = CreateMainWindowViewModel(startupService);
 
@@ -77,16 +93,24 @@ public partial class App : Application
             startupService.SetStartup(true);
         }
 
+        if (switchRequest != null && ShutdownMode != ShutdownMode.OnExplicitShutdown)
+        {
+            // One-shot switch from a desktop shortcut: never create or show the main window.
+            _ = ExecuteSilentAccountSwitch(switchRequest);
+            return;
+        }
+
         StartPipeServer();
 
         var mainWindow = new MainWindow { DataContext = viewModel };
-        var isBackground = e.Args.Contains("--background");
+        // A shortcut switch in background mode keeps the app in the tray instead of flashing the window.
+        var isBackground = e.Args.Contains("--background") || switchRequest != null;
 
         PrewarmAndDisplayMainWindow(mainWindow, viewModel, isBackground);
 
-        if (HandleArgs(e.Args))
+        if (switchRequest != null)
         {
-            return;
+            _ = ExecuteSilentAccountSwitch(switchRequest);
         }
     }
 
@@ -255,38 +279,90 @@ public partial class App : Application
     private bool AcquireMutex()
     {
         _mutex = new Mutex(true, MutexName, out bool createdNew);
-        if (createdNew) return true;
+        if (createdNew)
+        {
+            _ownsMutex = true;
+            return true;
+        }
 
         try
         {
-            return _mutex.WaitOne(0, false);
+            _ownsMutex = _mutex.WaitOne(0, false);
         }
         catch (AbandonedMutexException)
         {
-            return true;
+            _ownsMutex = true;
         }
+
+        return _ownsMutex;
     }
 
-    private bool HandleArgs(string[] args)
+    /// <summary>
+    /// v2.0.1 and older used a machine-wide mutex/pipe that this version no longer sees.
+    /// If such an instance is running, ask it to exit via its own upgrade handshake and wait briefly,
+    /// so the old and new versions never run side by side.
+    /// </summary>
+    private static void RetireLegacyInstance()
     {
-        var switchIndex = Array.IndexOf(args, "--switch");
-        if (switchIndex == -1 || switchIndex + 1 >= args.Length) return false;
-
-        var steamId = args[switchIndex + 1];
-        var state = -1;
-
-        var stateIndex = Array.IndexOf(args, "--state");
-        if (stateIndex != -1 && stateIndex + 1 < args.Length)
+        Mutex? legacyMutex = null;
+        try
         {
-            int.TryParse(args[stateIndex + 1], out state);
-        }
+            if (!Mutex.TryOpenExisting(LegacyMutexName, out legacyMutex))
+            {
+                return;
+            }
 
-        _ = ExecuteSilentAccountSwitch(steamId, state);
-        return true;
+            using (var client = new NamedPipeClientStream(".", LegacyPipeName, PipeDirection.InOut))
+            {
+                client.Connect(1000);
+                // leaveOpen: the pipe is owned by "client"; otherwise disposing the reader closes it under the writer
+                using var writer = new StreamWriter(client, leaveOpen: true) { AutoFlush = true };
+                using var reader = new StreamReader(client, leaveOpen: true);
+
+                writer.WriteLine($"VERSION {CurrentVersion} SHOW");
+                if (reader.ReadLine() != "UPGRADE")
+                {
+                    Logger.Warn("A legacy instance with the same or newer version is running; it was not closed.");
+                    return;
+                }
+            }
+
+            try
+            {
+                if (legacyMutex.WaitOne(TimeSpan.FromSeconds(5)))
+                {
+                    legacyMutex.ReleaseMutex();
+                }
+            }
+            catch (AbandonedMutexException)
+            {
+                legacyMutex.ReleaseMutex();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException
+                                       or ObjectDisposedException or WaitHandleCannotBeOpenedException)
+        {
+            // Not reachable (e.g. it belongs to another Windows user): nothing to hand over.
+            Logger.Warn($"Legacy instance hand-over skipped: {ex.Message}");
+        }
+        finally
+        {
+            legacyMutex?.Dispose();
+        }
     }
 
-    private async Task ExecuteSilentAccountSwitch(string steamId, int state)
+    private void HandleArgs(string[] args)
     {
+        var request = SwitchRequest.Parse(args);
+        if (request != null)
+        {
+            _ = ExecuteSilentAccountSwitch(request);
+        }
+    }
+
+    private async Task ExecuteSilentAccountSwitch(SwitchRequest request)
+    {
+        var (steamId, state) = request;
         try
         {
             if (_steamService != null)
@@ -296,7 +372,7 @@ public partial class App : Application
 
                 if (account != null)
                 {
-                    await _steamService.SwitchAccount(account, (SteamPersonaState)state, _appCts.Token);
+                    await _steamService.SwitchAccount(account, state, _appCts.Token);
                 }
             }
         }
@@ -317,14 +393,15 @@ public partial class App : Application
     {
         try
         {
-            using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut);
+            using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.CurrentUserOnly);
             client.Connect(1000);
 
-            var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.0.0.0";
+            var version = CurrentVersion;
             var msg = args.Length > 0 ? string.Join(" ", args) : "SHOW";
 
-            using var writer = new StreamWriter(client) { AutoFlush = true };
-            using var reader = new StreamReader(client);
+            // leaveOpen: the pipe is owned by "client"; otherwise disposing the reader closes it under the writer
+            using var writer = new StreamWriter(client, leaveOpen: true) { AutoFlush = true };
+            using var reader = new StreamReader(client, leaveOpen: true);
 
             writer.WriteLine($"VERSION {version} {msg}");
 
@@ -362,7 +439,8 @@ public partial class App : Application
             {
                 try
                 {
-                    using var server = new NamedPipeServerStream(PipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Message, PipeOptions.Asynchronous);
+                    using var server = new NamedPipeServerStream(PipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Message,
+                        PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                     await server.WaitForConnectionAsync(_appCts.Token);
                     using var reader = new StreamReader(server);
                     using var writer = new StreamWriter(server) { AutoFlush = true };
@@ -390,7 +468,7 @@ public partial class App : Application
         if (parts[0] != "VERSION" || parts.Length < 2) return rawLine;
 
         var incomingVersionStr = parts[1];
-        var currentVersionStr = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.0.0.0";
+        var currentVersionStr = CurrentVersion;
 
         if (Version.TryParse(incomingVersionStr, out var incV) &&
             Version.TryParse(currentVersionStr, out var curV) &&
@@ -430,8 +508,37 @@ public partial class App : Application
         _appCts.Cancel();
         _appCts.Dispose();
         _httpClient?.Dispose();
-        _mutex?.ReleaseMutex();
+        if (_ownsMutex)
+        {
+            _mutex?.ReleaseMutex();
+        }
+
         _mutex?.Dispose();
         base.OnExit(e);
+    }
+
+    /// <summary>A <c>--switch &lt;steamId64&gt; [--state &lt;n&gt;]</c> request from a shortcut or a second instance.</summary>
+    private sealed record SwitchRequest(string SteamId, SteamPersonaState State)
+    {
+        public static SwitchRequest? Parse(string[] args)
+        {
+            var switchIndex = Array.IndexOf(args, "--switch");
+            if (switchIndex == -1 || switchIndex + 1 >= args.Length)
+            {
+                return null;
+            }
+
+            // Missing, non-numeric or unknown state keeps the current persona state.
+            var state = SteamPersonaState.Unchanged;
+            var stateIndex = Array.IndexOf(args, "--state");
+            if (stateIndex != -1 && stateIndex + 1 < args.Length &&
+                int.TryParse(args[stateIndex + 1], out var raw) &&
+                Enum.IsDefined(typeof(SteamPersonaState), raw))
+            {
+                state = (SteamPersonaState)raw;
+            }
+
+            return new SwitchRequest(args[switchIndex + 1], state);
+        }
     }
 }

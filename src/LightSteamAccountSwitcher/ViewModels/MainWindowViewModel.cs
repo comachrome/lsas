@@ -30,6 +30,13 @@ public partial class MainWindowViewModel : ObservableObject
     private readonly IProcessLauncher _processLauncher;
     private readonly IAccountShortcutService _accountShortcutService;
 
+    // GitHub allows 60 unauthenticated API calls per hour; refreshes must not spend them.
+    private static readonly TimeSpan UpdateCheckInterval = TimeSpan.FromHours(6);
+    private DateTime _lastUpdateCheckUtc = DateTime.MinValue;
+
+    // Profile enrichment of the latest load; a new load cancels the previous one.
+    private CancellationTokenSource? _enrichCts;
+
     [ObservableProperty]
     private ObservableCollection<SteamAccountViewModel> _accounts = [];
 
@@ -154,11 +161,19 @@ public partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     public async Task LoadAccounts(CancellationToken cancellationToken)
     {
+        CancelEnrichment();
+        var enrichCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _enrichCts = enrichCts;
+
         IsLoading = true;
         StatusMessage = "Loading accounts...";
         Accounts.Clear();
 
-        _ = CheckForUpdates(cancellationToken);
+        if (DateTime.UtcNow - _lastUpdateCheckUtc >= UpdateCheckInterval)
+        {
+            _lastUpdateCheckUtc = DateTime.UtcNow;
+            _ = CheckForUpdates(cancellationToken);
+        }
 
         try
         {
@@ -179,7 +194,7 @@ public partial class MainWindowViewModel : ObservableObject
             StatusMessage = $"Loaded {Accounts.Count} accounts.";
             ApplySorting();
 
-            _ = EnrichAccountsAsync(cancellationToken);
+            _ = EnrichAccounts(Accounts.ToList(), enrichCts);
         }
         catch (Exception ex)
         {
@@ -192,20 +207,50 @@ public partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    private async Task EnrichAccountsAsync(CancellationToken cancellationToken)
+    private void CancelEnrichment()
     {
-        var accountsList = Accounts.ToList();
-        foreach (var accVm in accountsList)
+        try
         {
-            if (cancellationToken.IsCancellationRequested) break;
+            _enrichCts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Previous enrichment already finished and disposed its source
+        }
+    }
 
-            await _steamService.EnrichAccountInfo(accVm.Model, cancellationToken);
-            Application.Current.Dispatcher.Invoke(() => 
+    private async Task EnrichAccounts(IReadOnlyList<SteamAccountViewModel> accounts, CancellationTokenSource enrichCts)
+    {
+        var cancellationToken = enrichCts.Token;
+        try
+        {
+            foreach (var accVm in accounts)
             {
-                accVm.RefreshFromModel();
-                accVm.IsLoading = false;
-                ApplySorting();
-            });
+                cancellationToken.ThrowIfCancellationRequested();
+                await _steamService.EnrichAccountInfo(accVm.Model, cancellationToken);
+
+                // A newer load may have replaced these view models while the request was in flight.
+                cancellationToken.ThrowIfCancellationRequested();
+                Application.Current.Dispatcher.Invoke(() =>
+                {
+                    accVm.RefreshFromModel();
+                    accVm.IsLoading = false;
+                    ApplySorting();
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by a newer refresh, or the app is shutting down
+        }
+        finally
+        {
+            if (ReferenceEquals(_enrichCts, enrichCts))
+            {
+                _enrichCts = null;
+            }
+
+            enrichCts.Dispose();
         }
     }
 
@@ -313,10 +358,36 @@ public partial class MainWindowViewModel : ObservableObject
             return;
         }
 
-        await _steamService.ForgetAccount(accountVm.Model.SteamId64, cancellationToken);
-        Accounts.Remove(accountVm);
-        StatusMessage = $"Forgot {accountVm.AccountName}";
-        UpdateHasNoMatchingAccounts();
+        var steamRunning = _steamService.IsSteamRunning();
+        var message =
+            $"Remove \"{accountVm.AccountName}\" from Steam's saved accounts?\n\n" +
+            "Signing in to it again will require the password and Steam Guard code." +
+            (steamRunning ? "\n\nSteam is running and will be restarted." : "");
+
+        if (!_dialogService.Confirm(message, "Forget Account"))
+        {
+            return;
+        }
+
+        IsLoading = true;
+        StatusMessage = $"Forgetting {accountVm.AccountName}...";
+        try
+        {
+            if (await _steamService.ForgetAccount(accountVm.Model.SteamId64, cancellationToken))
+            {
+                Accounts.Remove(accountVm);
+                StatusMessage = $"Forgot {accountVm.AccountName}";
+            }
+            else
+            {
+                StatusMessage = $"Could not forget {accountVm.AccountName} (see log).";
+            }
+        }
+        finally
+        {
+            IsLoading = false;
+            UpdateHasNoMatchingAccounts();
+        }
     }
 
     [RelayCommand]

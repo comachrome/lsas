@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches-ignore: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '11.0.x'
+
+    - name: Restore dependencies
+      run: dotnet restore LightSteamAccountSwitcher.slnx
+
+    - name: Build
+      run: dotnet build LightSteamAccountSwitcher.slnx -c Release --no-restore
+
+    - name: Publish (smoke test)
+      run: dotnet publish src/LightSteamAccountSwitcher/LightSteamAccountSwitcher.csproj -c Release -r win-x64 -p:DebugType=None -o ./publish
